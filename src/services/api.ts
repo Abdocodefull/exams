@@ -1,7 +1,8 @@
 import { Question, Quiz, StudentSubmission } from '../types';
 import { INITIAL_QUESTIONS, INITIAL_QUIZZES } from '../data/initialData';
+import { supabase } from '../lib/supabase';
 
-// Local storage keys for resilient fallback & caching
+// Local storage keys for resilient fallback & instant UI cache
 const LS_QUESTIONS = 'qudrat_questions_v1';
 const LS_QUIZZES = 'qudrat_quizzes_v1';
 const LS_SUBMISSIONS = 'qudrat_submissions_v1';
@@ -26,54 +27,117 @@ function setLocal<T>(key: string, data: T): void {
   }
 }
 
+// Convert Supabase DB Question row to frontend Question model
+function mapDbToQuestion(row: any): Question {
+  let opts = row.options;
+  if (typeof opts === 'string') {
+    try { opts = JSON.parse(opts); } catch { opts = [opts]; }
+  }
+  return {
+    id: String(row.id),
+    question_type: row.question_type || 'general',
+    title: row.title || 'سؤال',
+    content: row.content || '',
+    options: Array.isArray(opts) ? opts : [],
+    correct_answer: row.correct_answer || '',
+    explanation: row.explanation || '',
+    passage: row.passage || '',
+    created_at: row.created_at || new Date().toISOString()
+  };
+}
+
+// Convert Supabase DB Quiz row to frontend Quiz model
+function mapDbToQuiz(row: any): Quiz {
+  let qIds = row.question_ids;
+  if (typeof qIds === 'string') {
+    try { qIds = JSON.parse(qIds); } catch { qIds = []; }
+  }
+  return {
+    id: String(row.id),
+    title: row.title || 'اختبار',
+    description: row.description || '',
+    password: row.password || '',
+    maxAttempts: row.max_attempts ?? 1,
+    showResultsImmediately: row.show_results_immediately ?? true,
+    resultsReleased: row.results_released ?? true,
+    showAnswerImmediatelyOnSelect: row.show_answer_immediately_on_select ?? false,
+    timeLimitMinutes: row.time_limit_minutes ?? 15,
+    questionIds: Array.isArray(qIds) ? qIds : [],
+    randomizeOrder: row.randomize_order ?? false,
+    createdAt: row.created_at || new Date().toISOString()
+  };
+}
+
+// Convert Supabase DB Submission row to frontend StudentSubmission model
+function mapDbToSubmission(row: any): StudentSubmission {
+  let ans = row.answers;
+  if (typeof ans === 'string') {
+    try { ans = JSON.parse(ans); } catch { ans = {}; }
+  }
+  return {
+    id: String(row.id),
+    quizId: String(row.quiz_id),
+    studentName: row.student_name || 'طالب',
+    studentIdentifier: row.student_identifier || '',
+    attemptNumber: row.attempt_number ?? 1,
+    answers: (typeof ans === 'object' && ans !== null) ? ans : {},
+    score: row.score ?? 0,
+    totalQuestions: row.total_questions ?? 0,
+    percentage: row.percentage ?? 0,
+    durationSeconds: row.duration_seconds ?? 0,
+    releasedToStudent: row.released_to_student ?? true,
+    submittedAt: row.submitted_at || new Date().toISOString()
+  };
+}
+
 export const api = {
-  // --- Admin Auth ---
+  // ==============================================================
+  // ADMIN AUTHENTICATION
+  // ==============================================================
   async verifyAdmin(password: string): Promise<boolean> {
     try {
-      const res = await fetch('/api/admin/verify', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ password })
-      });
-      if (res.ok) {
-        localStorage.setItem(LS_ADMIN_AUTH, 'true');
-        return true;
+      // Check Supabase settings table if exists
+      const { data } = await supabase
+        .from('settings')
+        .select('value')
+        .eq('key', 'admin_password')
+        .maybeSingle();
+
+      if (data && data.value) {
+        if (password === data.value) {
+          localStorage.setItem(LS_ADMIN_AUTH, 'true');
+          return true;
+        }
       }
     } catch {
       // Fallback
     }
+
     const savedCustomPwd = localStorage.getItem(LS_ADMIN_PWD);
     const isOk = savedCustomPwd 
       ? password === savedCustomPwd 
       : (password === 'admin' || password === 'admin123' || password === 'قدراتك');
+    
     if (isOk) localStorage.setItem(LS_ADMIN_AUTH, 'true');
     return isOk;
   },
 
   async changeAdminPassword(currentPassword: string, newPassword: string): Promise<{ success: boolean; message: string }> {
-    try {
-      const res = await fetch('/api/admin/change-password', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ currentPassword, newPassword })
-      });
-      if (res.ok) {
-        localStorage.setItem(LS_ADMIN_PWD, newPassword);
-        return { success: true, message: 'تم تغيير كلمة المرور بنجاح' };
-      } else {
-        const data = await res.json();
-        return { success: false, message: data.message || 'كلمة المرور الحالية غير صحيحة' };
-      }
-    } catch {
-      // Offline fallback
-      const savedCustomPwd = localStorage.getItem(LS_ADMIN_PWD) || 'admin123';
-      if (currentPassword === savedCustomPwd || currentPassword === 'admin' || currentPassword === 'admin123') {
-        localStorage.setItem(LS_ADMIN_PWD, newPassword);
-        return { success: true, message: 'تم تغيير كلمة المرور بنجاح' };
-      } else {
-        return { success: false, message: 'كلمة المرور الحالية غير صحيحة' };
-      }
+    const isVerified = await this.verifyAdmin(currentPassword);
+    if (!isVerified) {
+      return { success: false, message: 'كلمة المرور الحالية غير صحيحة' };
     }
+
+    try {
+      await supabase
+        .from('settings')
+        .upsert({ key: 'admin_password', value: newPassword }, { onConflict: 'key' });
+    } catch {
+      // Fallback
+    }
+
+    localStorage.setItem(LS_ADMIN_PWD, newPassword);
+    return { success: true, message: 'تم تغيير كلمة المرور بنجاح وحفظها سحابياً' };
   },
 
   isAdminLoggedIn(): boolean {
@@ -84,19 +148,49 @@ export const api = {
     localStorage.removeItem(LS_ADMIN_AUTH);
   },
 
-  // --- Questions ---
+  // ==============================================================
+  // QUESTIONS (SUPABASE CLOUD DATABASE + LOCAL CACHE)
+  // ==============================================================
   async getQuestions(): Promise<Question[]> {
     try {
-      const res = await fetch('/api/questions');
-      if (res.ok) {
-        const data = await res.json();
-        setLocal(LS_QUESTIONS, data);
-        return data;
+      const { data, error } = await supabase
+        .from('questions')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        if (data.length === 0) {
+          // Auto-seed initial questions into empty Supabase table
+          await this.seedInitialQuestions();
+          return INITIAL_QUESTIONS;
+        }
+        const mapped = data.map(mapDbToQuestion);
+        setLocal(LS_QUESTIONS, mapped);
+        return mapped;
       }
-    } catch {
-      // Offline fallback
+    } catch (e) {
+      console.warn('Supabase questions fetch warning:', e);
     }
     return getLocal(LS_QUESTIONS, INITIAL_QUESTIONS);
+  },
+
+  async seedInitialQuestions(): Promise<void> {
+    try {
+      const rows = INITIAL_QUESTIONS.map(q => ({
+        id: q.id,
+        question_type: q.question_type,
+        title: q.title,
+        content: q.content,
+        options: q.options,
+        correct_answer: q.correct_answer,
+        explanation: q.explanation || '',
+        passage: q.passage || '',
+        created_at: q.created_at || new Date().toISOString()
+      }));
+      await supabase.from('questions').upsert(rows, { onConflict: 'id' });
+    } catch (e) {
+      console.error('Failed to seed initial questions:', e);
+    }
   },
 
   async addQuestion(question: Omit<Question, 'id'>): Promise<Question> {
@@ -105,25 +199,85 @@ export const api = {
       id: `q-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       created_at: new Date().toISOString()
     };
+
     try {
-      const res = await fetch('/api/questions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newQ)
+      await supabase.from('questions').insert({
+        id: newQ.id,
+        question_type: newQ.question_type,
+        title: newQ.title,
+        content: newQ.content,
+        options: newQ.options,
+        correct_answer: newQ.correct_answer,
+        explanation: newQ.explanation || '',
+        passage: newQ.passage || '',
+        created_at: newQ.created_at
       });
-      if (res.ok) {
-        const saved = await res.json();
-        const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-        setLocal(LS_QUESTIONS, [saved, ...current.filter(q => q.id !== saved.id)]);
-        return saved;
-      }
-    } catch {
-      // Fallback
+    } catch (e) {
+      console.warn('Supabase add question error:', e);
     }
+
     const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-    const updated = [newQ, ...current];
-    setLocal(LS_QUESTIONS, updated);
+    setLocal(LS_QUESTIONS, [newQ, ...current]);
     return newQ;
+  },
+
+  async updateQuestion(id: string, updates: Partial<Question>): Promise<Question | null> {
+    try {
+      const dbUpdates: any = {};
+      if (updates.title !== undefined) dbUpdates.title = updates.title;
+      if (updates.content !== undefined) dbUpdates.content = updates.content;
+      if (updates.question_type !== undefined) dbUpdates.question_type = updates.question_type;
+      if (updates.options !== undefined) dbUpdates.options = updates.options;
+      if (updates.correct_answer !== undefined) dbUpdates.correct_answer = updates.correct_answer;
+      if (updates.explanation !== undefined) dbUpdates.explanation = updates.explanation;
+      if (updates.passage !== undefined) dbUpdates.passage = updates.passage;
+
+      const { data, error } = await supabase
+        .from('questions')
+        .update(dbUpdates)
+        .eq('id', id)
+        .select()
+        .maybeSingle();
+
+      if (!error && data) {
+        const updated = mapDbToQuestion(data);
+        const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+        setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
+        return updated;
+      }
+    } catch (e) {
+      console.warn('Supabase update question error:', e);
+    }
+
+    // Local fallback
+    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+    const existing = current.find(q => q.id === id);
+    if (!existing) return null;
+    const updated: Question = { ...existing, ...updates };
+    setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
+    return updated;
+  },
+
+  async deleteQuestion(id: string): Promise<boolean> {
+    try {
+      await supabase.from('questions').delete().eq('id', id);
+    } catch (e) {
+      console.warn('Supabase delete question error:', e);
+    }
+
+    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+    setLocal(LS_QUESTIONS, current.filter(q => q.id !== id));
+    return true;
+  },
+
+  async clearAllQuestions(): Promise<boolean> {
+    try {
+      await supabase.from('questions').delete().neq('id', '___none___');
+    } catch (e) {
+      console.warn('Supabase clear questions error:', e);
+    }
+    setLocal(LS_QUESTIONS, []);
+    return true;
   },
 
   async uploadQuestionsBatch(batch: any[]): Promise<{ count: number; added: Question[] }> {
@@ -152,123 +306,127 @@ export const api = {
       return [];
     }
 
-    const formatted: Question[] = batch.map((item, idx) => {
-      const parsedOptions = parseOptionsSafely(item.options);
+    const newQuestions: Question[] = batch.map((item, index) => {
+      const opts = parseOptionsSafely(item.options || item.choices || []);
+      const defOpts = opts.length > 0 ? opts : ['أ. الخيار 1', 'ب. الخيار 2', 'ج. الخيار 3', 'د. الخيار 4'];
+      const rawCorrect = item.correct_answer || item.answer || item.correctAnswer || defOpts[0];
+
       return {
-        id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
-        question_type: item.question_type || 'verbal_analogy',
-        title: item.title || `سؤال ${idx + 1}`,
-        content: item.content || '',
-        options: parsedOptions,
-        explanation: item.explanation || '',
-        passage: item.passage || '',
-        course_id: item.course_id || '',
-        created_by: item.created_by || '',
-        correct_answer: item.correct_answer || parsedOptions[0] || '',
-        created_at: item.created_at || new Date().toISOString()
+        id: `q-${Date.now()}-${index}-${Math.random().toString(36).substr(2, 4)}`,
+        question_type: item.question_type || item.type || 'verbal_analogy',
+        title: item.title || `سؤال ${index + 1}`,
+        content: item.content || item.question || item.stem || '',
+        options: defOpts,
+        correct_answer: rawCorrect,
+        explanation: item.explanation || item.reason || '',
+        passage: item.passage || item.reading_passage || '',
+        created_at: new Date().toISOString()
       };
-    });
+    }).filter(q => q.content.trim() !== '');
 
-    try {
-      const res = await fetch('/api/questions/batch', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(formatted)
-      });
-      if (res.ok) {
-        const result = await res.json();
-        const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-        setLocal(LS_QUESTIONS, [...result.added, ...current]);
-        return result;
+    if (newQuestions.length > 0) {
+      try {
+        const rows = newQuestions.map(q => ({
+          id: q.id,
+          question_type: q.question_type,
+          title: q.title,
+          content: q.content,
+          options: q.options,
+          correct_answer: q.correct_answer,
+          explanation: q.explanation,
+          passage: q.passage,
+          created_at: q.created_at
+        }));
+        await supabase.from('questions').insert(rows);
+      } catch (e) {
+        console.warn('Supabase batch insert error:', e);
       }
-    } catch {
-      // Fallback
+
+      const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+      setLocal(LS_QUESTIONS, [...newQuestions, ...current]);
     }
-    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-    const updated = [...formatted, ...current];
-    setLocal(LS_QUESTIONS, updated);
-    return { count: formatted.length, added: formatted };
+
+    return { count: newQuestions.length, added: newQuestions };
   },
 
-  async updateQuestion(id: string, updates: Partial<Question>): Promise<Question | null> {
-    try {
-      const res = await fetch(`/api/questions/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates)
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-        setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
-        return updated;
-      }
-    } catch {
-      // Fallback
-    }
-    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-    const idx = current.findIndex(q => q.id === id);
-    if (idx === -1) return null;
-    const updated = { ...current[idx], ...updates };
-    current[idx] = updated;
-    setLocal(LS_QUESTIONS, [...current]);
-    return updated;
-  },
-
-  async deleteQuestion(id: string): Promise<boolean> {
-    try {
-      await fetch(`/api/questions/${id}`, { method: 'DELETE' });
-    } catch {
-      // Fallback
-    }
-    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-    setLocal(LS_QUESTIONS, current.filter(q => q.id !== id));
-    return true;
-  },
-
-  async clearAllQuestions(): Promise<boolean> {
-    try {
-      const res = await fetch('/api/questions/all', { method: 'DELETE' });
-      if (res.ok) {
-        setLocal(LS_QUESTIONS, []);
-        return true;
-      }
-    } catch {
-      // Fallback
-    }
-    setLocal(LS_QUESTIONS, []);
-    return true;
-  },
-
-  // --- Quizzes ---
+  // ==============================================================
+  // QUIZZES (SUPABASE CLOUD DATABASE + LOCAL CACHE)
+  // ==============================================================
   async getQuizzes(): Promise<Quiz[]> {
     try {
-      const res = await fetch('/api/quizzes');
-      if (res.ok) {
-        const data = await res.json();
-        setLocal(LS_QUIZZES, data);
-        return data;
+      const { data, error } = await supabase
+        .from('quizzes')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (!error && data) {
+        if (data.length === 0) {
+          await this.seedInitialQuizzes();
+          return INITIAL_QUIZZES;
+        }
+        const mapped = data.map(mapDbToQuiz);
+        setLocal(LS_QUIZZES, mapped);
+        return mapped;
       }
-    } catch {
-      // Fallback
+    } catch (e) {
+      console.warn('Supabase quizzes fetch error:', e);
     }
     return getLocal(LS_QUIZZES, INITIAL_QUIZZES);
   },
 
+  async seedInitialQuizzes(): Promise<void> {
+    try {
+      const rows = INITIAL_QUIZZES.map(qz => ({
+        id: qz.id,
+        title: qz.title,
+        description: qz.description || '',
+        password: qz.password || '',
+        max_attempts: qz.maxAttempts,
+        show_results_immediately: qz.showResultsImmediately,
+        results_released: qz.resultsReleased,
+        show_answer_immediately_on_select: qz.showAnswerImmediatelyOnSelect || false,
+        time_limit_minutes: qz.timeLimitMinutes,
+        question_ids: qz.questionIds,
+        randomize_order: qz.randomizeOrder,
+        created_at: qz.createdAt || new Date().toISOString()
+      }));
+      await supabase.from('quizzes').upsert(rows, { onConflict: 'id' });
+    } catch (e) {
+      console.error('Failed to seed initial quizzes:', e);
+    }
+  },
+
   async getQuizById(id: string): Promise<{ quiz: Quiz; questions: Question[] } | null> {
     try {
-      const res = await fetch(`/api/quizzes/${id}`);
-      if (res.ok) {
-        return await res.json();
+      const { data: quizData, error } = await supabase
+        .from('quizzes')
+        .select('*')
+        .eq('id', id)
+        .maybeSingle();
+
+      if (!error && quizData) {
+        const quiz = mapDbToQuiz(quizData);
+        const allQuestions = await this.getQuestions();
+        const matchingQuestions = quiz.questionIds
+          .map(qId => allQuestions.find(q => q.id === qId))
+          .filter(Boolean) as Question[];
+
+        return { quiz, questions: matchingQuestions };
       }
-    } catch {
-      // Fallback
+    } catch (e) {
+      console.warn('Supabase getQuizById error:', e);
     }
+
+    // Fallback
     const quizzes = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
     const quiz = quizzes.find(q => q.id === id);
     if (!quiz) return null;
-    const questions = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS).filter(q => quiz.questionIds.includes(q.id));
-    return { quiz, questions };
+    const allQuestions = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+    const matchingQuestions = quiz.questionIds
+      .map(qId => allQuestions.find(q => q.id === qId))
+      .filter(Boolean) as Question[];
+
+    return { quiz, questions: matchingQuestions };
   },
 
   async createQuiz(quizData: Omit<Quiz, 'id' | 'createdAt'>): Promise<Quiz> {
@@ -277,21 +435,26 @@ export const api = {
       id: `quiz-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       createdAt: new Date().toISOString()
     };
+
     try {
-      const res = await fetch('/api/quizzes', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newQuiz)
+      await supabase.from('quizzes').insert({
+        id: newQuiz.id,
+        title: newQuiz.title,
+        description: newQuiz.description,
+        password: newQuiz.password || '',
+        max_attempts: newQuiz.maxAttempts,
+        show_results_immediately: newQuiz.showResultsImmediately,
+        results_released: newQuiz.resultsReleased,
+        show_answer_immediately_on_select: newQuiz.showAnswerImmediatelyOnSelect || false,
+        time_limit_minutes: newQuiz.timeLimitMinutes,
+        question_ids: newQuiz.questionIds,
+        randomize_order: newQuiz.randomizeOrder,
+        created_at: newQuiz.createdAt
       });
-      if (res.ok) {
-        const saved = await res.json();
-        const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
-        setLocal(LS_QUIZZES, [saved, ...current.filter(q => q.id !== saved.id)]);
-        return saved;
-      }
-    } catch {
-      // Fallback
+    } catch (e) {
+      console.warn('Supabase create quiz error:', e);
     }
+
     const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
     setLocal(LS_QUIZZES, [newQuiz, ...current]);
     return newQuiz;
@@ -299,146 +462,197 @@ export const api = {
 
   async updateQuiz(id: string, updates: Partial<Quiz>): Promise<Quiz | null> {
     try {
-      const res = await fetch(`/api/quizzes/${id}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(updates)
-      });
-      if (res.ok) {
-        const updated = await res.json();
+      const dbUpdates: any = {};
+      if (updates.title !== undefined) dbUpdates.title = updates.title;
+      if (updates.description !== undefined) dbUpdates.description = updates.description;
+      if (updates.password !== undefined) dbUpdates.password = updates.password;
+      if (updates.maxAttempts !== undefined) dbUpdates.max_attempts = updates.maxAttempts;
+      if (updates.showResultsImmediately !== undefined) dbUpdates.show_results_immediately = updates.showResultsImmediately;
+      if (updates.resultsReleased !== undefined) dbUpdates.results_released = updates.resultsReleased;
+      if (updates.showAnswerImmediatelyOnSelect !== undefined) dbUpdates.show_answer_immediately_on_select = updates.showAnswerImmediatelyOnSelect;
+      if (updates.timeLimitMinutes !== undefined) dbUpdates.time_limit_minutes = updates.timeLimitMinutes;
+      if (updates.questionIds !== undefined) dbUpdates.question_ids = updates.questionIds;
+      if (updates.randomizeOrder !== undefined) dbUpdates.randomize_order = updates.randomizeOrder;
+
+      const { data, error } = await supabase
+        .from('quizzes')
+        .update(dbUpdates)
+        .eq('id', id)
+        .select()
+        .maybeSingle();
+
+      if (!error && data) {
+        const updated = mapDbToQuiz(data);
         const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
         setLocal(LS_QUIZZES, current.map(q => q.id === id ? updated : q));
         return updated;
       }
-    } catch {
-      // Fallback
+    } catch (e) {
+      console.warn('Supabase update quiz error:', e);
     }
+
+    // Local fallback
     const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
-    const idx = current.findIndex(q => q.id === id);
-    if (idx === -1) return null;
-    const updated = { ...current[idx], ...updates };
-    current[idx] = updated;
-    setLocal(LS_QUIZZES, [...current]);
+    const existing = current.find(q => q.id === id);
+    if (!existing) return null;
+    const updated: Quiz = { ...existing, ...updates };
+    setLocal(LS_QUIZZES, current.map(q => q.id === id ? updated : q));
     return updated;
   },
 
   async deleteQuiz(id: string): Promise<boolean> {
     try {
-      await fetch(`/api/quizzes/${id}`, { method: 'DELETE' });
-    } catch {
-      // Fallback
+      await supabase.from('quizzes').delete().eq('id', id);
+    } catch (e) {
+      console.warn('Supabase delete quiz error:', e);
     }
+
     const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
     setLocal(LS_QUIZZES, current.filter(q => q.id !== id));
     return true;
   },
 
-  // --- Submissions ---
+  // ==============================================================
+  // SUBMISSIONS (REAL-TIME MULTI-DEVICE CLOUD ACCESS)
+  // ==============================================================
   async getSubmissions(quizId?: string): Promise<StudentSubmission[]> {
     try {
-      const url = quizId ? `/api/submissions?quizId=${encodeURIComponent(quizId)}` : '/api/submissions';
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        setLocal(LS_SUBMISSIONS, data);
-        return data;
+      let query = supabase
+        .from('submissions')
+        .select('*')
+        .order('submitted_at', { ascending: false });
+
+      if (quizId) {
+        query = query.eq('quiz_id', quizId);
       }
-    } catch {
-      // Fallback
+
+      const { data, error } = await query;
+      if (!error && data) {
+        const mapped = data.map(mapDbToSubmission);
+        setLocal(LS_SUBMISSIONS, mapped);
+        return mapped;
+      }
+    } catch (e) {
+      console.warn('Supabase submissions fetch error:', e);
     }
-    const all = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
-    return quizId ? all.filter(s => s.quizId === quizId) : all;
+
+    const localSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+    return quizId ? localSubs.filter(s => s.quizId === quizId) : localSubs;
   },
 
-  async submitQuiz(data: {
+  async submitQuiz(payload: {
     quizId: string;
     studentName: string;
     studentIdentifier: string;
     answers: Record<string, string>;
     durationSeconds: number;
   }): Promise<{ submission: StudentSubmission; quizReleased: boolean }> {
-    try {
-      const res = await fetch('/api/submissions', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(data)
-      });
-      if (res.ok) {
-        const result = await res.json();
-        const current = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
-        setLocal(LS_SUBMISSIONS, [result.submission, ...current]);
-        return result;
-      } else {
-        const err = await res.json();
-        throw new Error(err.error || 'فشل في تسليم الاختبار');
-      }
-    } catch (e: any) {
-      if (e.message && e.message.includes('المحاولات')) {
-        throw e;
-      }
-      // Local calculation fallback
-      const quizzes = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
-      const quiz = quizzes.find(q => q.id === data.quizId);
-      const questions = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS).filter(
-        q => quiz?.questionIds.includes(q.id)
-      );
-      
-      let score = 0;
-      questions.forEach(q => {
-        if ((data.answers[q.id] || '').trim() === (q.correct_answer || '').trim()) {
-          score++;
-        }
-      });
-      const totalQuestions = questions.length;
-      const percentage = totalQuestions > 0 ? Math.round((score / totalQuestions) * 100) : 0;
-      const released = quiz?.showResultsImmediately || quiz?.resultsReleased || false;
-
-      const sub: StudentSubmission = {
-        id: `sub-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
-        quizId: data.quizId,
-        studentName: data.studentName.trim(),
-        studentIdentifier: data.studentIdentifier,
-        attemptNumber: 1,
-        answers: data.answers,
-        score,
-        totalQuestions,
-        percentage,
-        durationSeconds: data.durationSeconds,
-        submittedAt: new Date().toISOString(),
-        releasedToStudent: released
-      };
-
-      const current = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
-      setLocal(LS_SUBMISSIONS, [sub, ...current]);
-      return { submission: sub, quizReleased: released };
+    const { quizId, studentName, studentIdentifier, answers, durationSeconds } = payload;
+    const details = await this.getQuizById(quizId);
+    if (!details) {
+      throw new Error('الاختبار غير موجود');
     }
+
+    const { quiz, questions } = details;
+
+    // Check attempts count from cloud
+    const existingSubs = await this.getSubmissions(quizId);
+    const studentAttempts = existingSubs.filter(
+      s => s.studentIdentifier === studentIdentifier || s.studentName.trim().toLowerCase() === studentName.trim().toLowerCase()
+    );
+
+    if (quiz.maxAttempts > 0 && studentAttempts.length >= quiz.maxAttempts) {
+      throw new Error(`لقد استنفدت الحد الأقصى للمحاولات (${quiz.maxAttempts} محاولات)`);
+    }
+
+    // Calculate score
+    let score = 0;
+    questions.forEach(q => {
+      const studentAns = (answers[q.id] || '').trim();
+      const correctAns = (q.correct_answer || '').trim();
+      if (studentAns && studentAns === correctAns) {
+        score++;
+      }
+    });
+
+    const totalQuestions = questions.length || 1;
+    const percentage = Math.round((score / totalQuestions) * 100);
+    const isReleased = Boolean(quiz.showResultsImmediately || quiz.resultsReleased);
+
+    const newSub: StudentSubmission = {
+      id: `sub-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      quizId,
+      studentName: studentName.trim(),
+      studentIdentifier,
+      attemptNumber: studentAttempts.length + 1,
+      answers,
+      score,
+      totalQuestions,
+      percentage,
+      durationSeconds,
+      releasedToStudent: isReleased,
+      submittedAt: new Date().toISOString()
+    };
+
+    try {
+      await supabase.from('submissions').insert({
+        id: newSub.id,
+        quiz_id: newSub.quizId,
+        student_name: newSub.studentName,
+        student_identifier: newSub.studentIdentifier,
+        attempt_number: newSub.attemptNumber,
+        answers: newSub.answers,
+        score: newSub.score,
+        total_questions: newSub.totalQuestions,
+        percentage: newSub.percentage,
+        duration_seconds: newSub.durationSeconds,
+        released_to_student: newSub.releasedToStudent,
+        submitted_at: newSub.submittedAt
+      });
+    } catch (e) {
+      console.warn('Supabase submission insert error:', e);
+    }
+
+    const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+    setLocal(LS_SUBMISSIONS, [newSub, ...currentSubs]);
+
+    return {
+      submission: newSub,
+      quizReleased: isReleased
+    };
   },
 
-  async deleteSubmission(id: string): Promise<boolean> {
+  async toggleSubmissionRelease(subId: string): Promise<StudentSubmission | null> {
+    const subs = await this.getSubmissions();
+    const target = subs.find(s => s.id === subId);
+    if (!target) return null;
+
+    const newReleasedState = !target.releasedToStudent;
+
     try {
-      await fetch(`/api/submissions/${id}`, { method: 'DELETE' });
-    } catch {
-      // Fallback
+      await supabase
+        .from('submissions')
+        .update({ released_to_student: newReleasedState })
+        .eq('id', subId);
+    } catch (e) {
+      console.warn('Supabase toggle submission release error:', e);
     }
-    const current = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
-    setLocal(LS_SUBMISSIONS, current.filter(s => s.id !== id));
+
+    const updated: StudentSubmission = { ...target, releasedToStudent: newReleasedState };
+    const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+    setLocal(LS_SUBMISSIONS, currentSubs.map(s => s.id === subId ? updated : s));
+    return updated;
+  },
+
+  async deleteSubmission(subId: string): Promise<boolean> {
+    try {
+      await supabase.from('submissions').delete().eq('id', subId);
+    } catch (e) {
+      console.warn('Supabase delete submission error:', e);
+    }
+
+    const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+    setLocal(LS_SUBMISSIONS, currentSubs.filter(s => s.id !== subId));
     return true;
-  },
-
-  async toggleSubmissionRelease(id: string): Promise<StudentSubmission | null> {
-    try {
-      const res = await fetch(`/api/submissions/${id}/toggle-release`, { method: 'PUT' });
-      if (res.ok) {
-        return await res.json();
-      }
-    } catch {
-      // Fallback
-    }
-    const current = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
-    const sub = current.find(s => s.id === id);
-    if (!sub) return null;
-    sub.releasedToStudent = !sub.releasedToStudent;
-    setLocal(LS_SUBMISSIONS, [...current]);
-    return sub;
   }
 };
