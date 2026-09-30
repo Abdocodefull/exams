@@ -37,6 +37,7 @@ interface QuizBuilderStudioProps {
     maxAttempts: number;
     timeLimitMinutes: number;
     showResultsImmediately: boolean;
+    showAnswerImmediatelyOnSelect?: boolean;
     randomizeOrder: boolean;
     questionIds: string[];
   }) => Promise<void>;
@@ -68,6 +69,9 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
   const [timeLimitMinutes, setTimeLimitMinutes] = useState<number>(initialQuiz?.timeLimitMinutes ?? 15);
   const [showResultsImmediately, setShowResultsImmediately] = useState<boolean>(
     initialQuiz?.showResultsImmediately ?? true
+  );
+  const [showAnswerImmediatelyOnSelect, setShowAnswerImmediatelyOnSelect] = useState<boolean>(
+    initialQuiz?.showAnswerImmediatelyOnSelect ?? false
   );
   const [randomizeOrder, setRandomizeOrder] = useState<boolean>(initialQuiz?.randomizeOrder ?? false);
   const [selectedQuestionIds, setSelectedQuestionIds] = useState<string[]>(
@@ -277,6 +281,7 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
         maxAttempts: Number(maxAttempts),
         timeLimitMinutes: Number(timeLimitMinutes),
         showResultsImmediately,
+        showAnswerImmediatelyOnSelect,
         randomizeOrder,
         questionIds: selectedQuestionIds
       });
@@ -1067,7 +1072,26 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
               </div>
 
               {/* Toggles */}
-              <div className="space-y-2 pt-2 border-t border-slate-100">
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                {/* Instant Answer Reveal Option */}
+                <label className="flex items-start justify-between p-3 rounded-2xl bg-amber-50/80 border border-amber-300 hover:bg-amber-100/70 transition cursor-pointer">
+                  <div className="flex-1 pr-1">
+                    <div className="flex items-center gap-1.5">
+                      <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                      <span className="text-xs font-black text-amber-950">ظهور الإجابة للطالب فور اختيار الخيار</span>
+                    </div>
+                    <span className="text-[10px] text-amber-800 font-medium block mt-0.5">
+                      (نمط التدريب المباشر: تظهر الإجابة الصحيحة أو الخاطئة مع الشرح فوراً عند نقر الخيار)
+                    </span>
+                  </div>
+                  <input
+                    type="checkbox"
+                    checked={showAnswerImmediatelyOnSelect}
+                    onChange={e => setShowAnswerImmediatelyOnSelect(e.target.checked)}
+                    className="w-4 h-4 text-amber-600 rounded cursor-pointer mt-0.5 accent-amber-500"
+                  />
+                </label>
+
                 <label className="flex items-center justify-between p-2 rounded-xl bg-slate-50 hover:bg-slate-100 transition cursor-pointer">
                   <span className="text-xs font-bold text-slate-800">إظهار النتيجة للطالب فور الانتهاء</span>
                   <input

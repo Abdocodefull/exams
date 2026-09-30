@@ -28,6 +28,7 @@ export interface Quiz {
   maxAttempts: number; // 0 for unlimited, 1, 2, etc.
   showResultsImmediately: boolean; // true = show on submit, false = teacher must release
   resultsReleased: boolean; // teacher manual unlock switch
+  showAnswerImmediatelyOnSelect?: boolean; // true = reveal right/wrong & explanation immediately upon choosing an option
   timeLimitMinutes: number; // 0 for no time limit
   questionIds: string[];
   randomizeOrder: boolean;

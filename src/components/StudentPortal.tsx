@@ -18,7 +18,11 @@ import {
   RefreshCw, 
   FileText,
   KeyRound,
-  BookOpen
+  BookOpen,
+  Award,
+  RotateCcw,
+  Eye,
+  CheckSquare
 } from 'lucide-react';
 
 interface StudentPortalProps {
@@ -47,11 +51,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [currentQIndex, setCurrentQIndex] = useState(0);
 
   // Form states
-  const [studentName, setStudentName] = useState('');
+  const [studentName, setStudentName] = useState<string>(() => {
+    return localStorage.getItem('qudrat_saved_student_name') || '';
+  });
   const [testCodeInput, setTestCodeInput] = useState(initialQuizId || '');
   const [quizPassword, setQuizPassword] = useState('');
   const [entryError, setEntryError] = useState('');
   const [loadingQuiz, setLoadingQuiz] = useState(false);
+
+  // Previous Submissions detection for this student on the active quiz
+  const [pastSubmissions, setPastSubmissions] = useState<StudentSubmission[]>([]);
+  const [latestPastSubmission, setLatestPastSubmission] = useState<StudentSubmission | null>(null);
 
   // Test session state
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -59,7 +69,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [remainingTime, setRemainingTime] = useState<number | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
-  const [showNavDrawer, setShowNavDrawer] = useState(false);
 
   // Submission results
   const [submission, setSubmission] = useState<StudentSubmission | null>(null);
@@ -82,6 +91,29 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     }
   }, [initialQuizId]);
 
+  // Check past submissions whenever activeQuiz changes or studentName is typed
+  useEffect(() => {
+    if (activeQuiz?.id) {
+      checkPastSubmissions(activeQuiz.id, studentName);
+    }
+  }, [activeQuiz?.id, studentName]);
+
+  const checkPastSubmissions = async (quizId: string, name?: string) => {
+    try {
+      const subs = await api.getSubmissions(quizId);
+      const targetName = (name || studentName).trim().toLowerCase();
+      const matches = subs.filter(
+        s => s.studentIdentifier === studentIdentifier || (targetName && s.studentName.trim().toLowerCase() === targetName)
+      );
+      matches.sort((a, b) => new Date(b.submittedAt).getTime() - new Date(a.submittedAt).getTime());
+      setPastSubmissions(matches);
+      setLatestPastSubmission(matches.length > 0 ? matches[0] : null);
+    } catch {
+      setPastSubmissions([]);
+      setLatestPastSubmission(null);
+    }
+  };
+
   const loadSpecificQuiz = async (quizId: string) => {
     setLoadingQuiz(true);
     setEntryError('');
@@ -89,7 +121,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       const details = await api.getQuizById(quizId);
       if (details && details.quiz) {
         setActiveQuiz(details.quiz);
+        setActiveQuestions(details.questions);
         setTestCodeInput(quizId);
+        await checkPastSubmissions(quizId);
       } else {
         setEntryError('رابط الاختبار غير صحيح أو تم حذفه من قِبل المعلم');
       }
@@ -127,6 +161,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  // Open past submission review directly
+  const handleReviewPreviousSubmission = async (targetSub?: StudentSubmission) => {
+    const subToReview = targetSub || latestPastSubmission;
+    if (!subToReview) return;
+
+    setLoadingQuiz(true);
+    try {
+      const details = await api.getQuizById(subToReview.quizId);
+      if (details && details.quiz) {
+        setActiveQuiz(details.quiz);
+        setActiveQuestions(details.questions);
+        setSubmission(subToReview);
+        setViewState('results');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    } finally {
+      setLoadingQuiz(false);
+    }
+  };
+
   // Verify and start the test
   const handleStartQuiz = async () => {
     setEntryError('');
@@ -135,6 +189,9 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
       setEntryError('الرجاء إدخال اسمك الكريم للمتابعة');
       return;
     }
+
+    // Save student name to localStorage for seamless identification
+    localStorage.setItem('qudrat_saved_student_name', studentName.trim());
 
     // Determine target quiz ID
     let targetQuizId = activeQuiz?.id;
@@ -304,7 +361,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
   // ==============================================================
   // VIEW 1: CLEAN LANDING PAGE (ONLY HERO SECTION WITH USER LOGO)
-  // No character bodies, no lists of all quizzes, 3D yellow tubes preserved
   // ==============================================================
   if (viewState === 'landing') {
     return (
@@ -383,19 +439,20 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }
 
   // ==============================================================
-  // VIEW 2: STUDENT TEST ENTRY (LOCKED ONLY TO SHARED TEST)
-  // No browsing or listing of all tests!
+  // VIEW 2: STUDENT TEST ENTRY (WITH PAST RESULT & REVIEW SUPPORT)
   // ==============================================================
   if (viewState === 'entry') {
+    const isAttemptsMaxed = activeQuiz && activeQuiz.maxAttempts > 0 && pastSubmissions.length >= activeQuiz.maxAttempts;
+
     return (
       <div className="relative min-h-screen w-full bg-[#1777c5] flex flex-col items-center justify-center p-4">
         <GlossyCornerTubes />
 
         {/* Top bar */}
-        <div className="relative z-10 mb-6 flex items-center justify-between w-full max-w-md">
+        <div className="relative z-10 mb-5 flex items-center justify-between w-full max-w-md">
           <button
             onClick={() => setViewState('landing')}
-            className="flex items-center gap-1 text-white bg-white/20 px-3.5 py-2 rounded-xl text-xs font-bold transition border border-white/30"
+            className="flex items-center gap-1 text-white bg-white/20 px-3.5 py-2 rounded-xl text-xs font-bold transition border border-white/30 cursor-pointer"
           >
             <ArrowRight className="w-4 h-4 ml-1" />
             الرئيسية
@@ -405,15 +462,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
         {/* Entry Card */}
         <div className="relative z-10 w-full max-w-md bg-white rounded-3xl shadow-2xl p-6 sm:p-8 text-slate-800 border-4 border-yellow-400">
-          <div className="text-center mb-6">
-            <span className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 mb-3 shadow-inner">
+          <div className="text-center mb-5">
+            <span className="inline-flex items-center justify-center w-14 h-14 rounded-2xl bg-amber-100 text-amber-600 mb-2 shadow-inner">
               <Sparkles className="w-8 h-8" />
             </span>
             <h2 className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
-              دخول الاختبار
+              {latestPastSubmission ? 'بيانات الاختبار ومراجعة النتيجة' : 'دخول الاختبار'}
             </h2>
             <p className="text-xs text-slate-500 mt-1">
-              أدخل اسمك الكريم للبدء في حل الاختبار
+              {latestPastSubmission ? 'يمكنك مراجعة إجاباتك السابقة أو بدء محاولة جديدة' : 'أدخل اسمك الكريم للبدء في حل الاختبار'}
             </p>
           </div>
 
@@ -421,6 +478,54 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <div className="mb-4 p-3 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl flex items-center gap-2">
               <AlertCircle className="w-4 h-4 flex-shrink-0" />
               <span>{entryError}</span>
+            </div>
+          )}
+
+          {/* ============================================================== */}
+          {/* PAST SUBMISSION HIGHLIGHT CARD IF TAKEN BEFORE                */}
+          {/* ============================================================== */}
+          {latestPastSubmission && activeQuiz && (
+            <div className="mb-5 bg-gradient-to-br from-amber-50 to-blue-50/80 border-2 border-amber-300 rounded-2xl p-4 shadow-sm space-y-3 animate-in fade-in">
+              <div className="flex items-center justify-between">
+                <span className="bg-amber-400 text-slate-950 text-[11px] font-black px-2.5 py-0.5 rounded-full flex items-center gap-1">
+                  <Award className="w-3.5 h-3.5" />
+                  <span>نتيجة آخر محاولة لك</span>
+                </span>
+                <span className="text-[11px] text-slate-500 font-semibold">
+                  المحاولة {latestPastSubmission.attemptNumber} {activeQuiz.maxAttempts > 0 ? `من ${activeQuiz.maxAttempts}` : ''}
+                </span>
+              </div>
+
+              <div className="flex items-center justify-between bg-white/90 p-3 rounded-xl border border-amber-200">
+                <div>
+                  <span className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
+                    %{latestPastSubmission.percentage}
+                  </span>
+                  <span className="text-xs text-slate-600 font-bold block">
+                    ({latestPastSubmission.score} من {latestPastSubmission.totalQuestions} إجابة صحيحة)
+                  </span>
+                </div>
+                <div className="text-left text-xs text-slate-500 font-semibold space-y-0.5">
+                  <div>⏱️ {formatTime(latestPastSubmission.durationSeconds)}</div>
+                  <div>📅 {new Date(latestPastSubmission.submittedAt).toLocaleDateString('ar-SA')}</div>
+                </div>
+              </div>
+
+              {/* Primary Action 1: Open Detailed Questions & Answers Review */}
+              <button
+                type="button"
+                onClick={() => handleReviewPreviousSubmission(latestPastSubmission)}
+                className="w-full py-3 bg-[#1777c5] hover:bg-[#1361a2] text-white font-black text-sm rounded-xl transition flex items-center justify-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
+              >
+                <FileText className="w-4 h-4" />
+                <span>🔍 فتح مراجعة الأسئلة وإجاباتك النموذجية</span>
+              </button>
+
+              {isAttemptsMaxed && (
+                <div className="p-2.5 bg-rose-50 border border-rose-200 rounded-xl text-center text-xs text-rose-800 font-bold">
+                  لقد استنفدت الحد الأقصى للمحاولات المسموح بها لهذا الاختبار ({activeQuiz.maxAttempts} محاولة).
+                </div>
+              )}
             </div>
           )}
 
@@ -462,10 +567,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   <span className="bg-white border border-blue-200 text-blue-800 px-2 py-0.5 rounded-md font-bold">
                     {activeQuiz.maxAttempts > 0 ? `${activeQuiz.maxAttempts} محاولة مسموحة` : 'محاولات مفتوحة'}
                   </span>
+                  {activeQuiz.showAnswerImmediatelyOnSelect && (
+                    <span className="bg-amber-100 border border-amber-300 text-amber-900 px-2 py-0.5 rounded-md font-bold flex items-center gap-1">
+                      <Sparkles className="w-3 h-3 text-amber-600" />
+                      تدريب فوري
+                    </span>
+                  )}
                 </div>
               </div>
             ) : (
-              /* If no quiz link provided: ask for Test Code or Link (NO BROWSING OF ALL QUIZZES) */
+              /* If no quiz link provided: ask for Test Code or Link */
               <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1.5">
                   رمز أو رابط الاختبار <span className="text-rose-500">*</span>
@@ -505,15 +616,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
               </div>
             )}
 
-            {/* Start Button */}
-            <button
-              onClick={handleStartQuiz}
-              disabled={loadingQuiz}
-              className="w-full mt-4 py-4 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-900 font-black text-lg rounded-2xl shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 font-['Cairo',sans-serif] cursor-pointer flex items-center justify-center gap-2"
-            >
-              <span>{loadingQuiz ? 'جاري التحقق...' : 'انطلاق للاختبار'}</span>
-              <Sparkles className="w-5 h-5 text-slate-900" />
-            </button>
+            {/* Start / Retry Button */}
+            {!isAttemptsMaxed && (
+              <button
+                onClick={handleStartQuiz}
+                disabled={loadingQuiz}
+                className="w-full mt-4 py-4 bg-amber-400 hover:bg-amber-300 disabled:opacity-50 text-slate-900 font-black text-lg rounded-2xl shadow-lg hover:shadow-xl transition transform hover:-translate-y-0.5 font-['Cairo',sans-serif] cursor-pointer flex items-center justify-center gap-2"
+              >
+                <span>{loadingQuiz ? 'جاري التحقق...' : (latestPastSubmission ? '🔄 بدء محاولة جديدة للاختبار' : 'انطلاق للاختبار')}</span>
+                <Sparkles className="w-5 h-5 text-slate-900" />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -521,18 +634,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }
 
   // ==============================================================
-  // VIEW 3: TAKING THE QUIZ (PURE LIGHT MODE + SIGNATURE BLUE)
+  // VIEW 3: TAKING THE QUIZ (PERMANENT QUESTION MAP ALWAYS VISIBLE)
   // ==============================================================
   if (viewState === 'taking' && activeQuiz && activeQuestions.length > 0) {
     const currentQ = activeQuestions[currentQIndex];
     const totalQ = activeQuestions.length;
     const isFlagged = Boolean(flaggedQuestions[currentQ.id]);
     const answeredCount = Object.keys(answers).length;
+    const flaggedCount = Object.values(flaggedQuestions).filter(Boolean).length;
     const badge = getQuestionTypeBadge(currentQ.question_type);
 
     return (
       <div className="min-h-screen bg-[#f3f7fc] text-slate-800 flex flex-col select-none">
-        {/* Top Exam Navigation Bar */}
+        {/* Top Exam Header Bar */}
         <header className="bg-white border-b-2 border-blue-100 px-4 sm:px-8 py-3.5 flex items-center justify-between sticky top-0 z-30 shadow-sm">
           {/* Quiz Title & Question Counter */}
           <div className="flex items-center gap-3">
@@ -544,8 +658,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             </span>
           </div>
 
-          {/* Right Actions: Timer + Navigator + Submit */}
+          {/* Right Actions: Instant Badge + Timer + Submit Button */}
           <div className="flex items-center gap-3">
+            {activeQuiz?.showAnswerImmediatelyOnSelect && (
+              <span className="hidden md:flex items-center gap-1.5 px-3 py-1 bg-amber-100 text-amber-950 border border-amber-300 rounded-xl text-xs font-black">
+                <Sparkles className="w-3.5 h-3.5 text-amber-600" />
+                <span>تدريب فوري مع الإجابات</span>
+              </span>
+            )}
+
             {remainingTime !== null && (
               <div className={`flex items-center gap-1.5 px-3 py-1 rounded-xl text-sm font-mono font-bold ${
                 remainingTime < 120 
@@ -556,16 +677,6 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 <span>{formatTime(remainingTime)}</span>
               </div>
             )}
-
-            <button
-              onClick={() => setShowNavDrawer(!showNavDrawer)}
-              className="bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs sm:text-sm font-bold px-3 py-1.5 rounded-xl transition flex items-center gap-1.5 border border-slate-200 cursor-pointer"
-            >
-              <span>خريطة الأسئلة</span>
-              <span className="bg-blue-600 text-white text-[10px] w-5 h-5 rounded-full flex items-center justify-center font-black">
-                {answeredCount}/{totalQ}
-              </span>
-            </button>
 
             <button
               onClick={() => setShowConfirmModal(true)}
@@ -584,174 +695,354 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
           />
         </div>
 
-        {/* Question Map Dropdown Drawer */}
-        {showNavDrawer && (
-          <div className="bg-white border-b-2 border-blue-100 p-4 sticky top-14 z-20 shadow-md">
-            <div className="max-w-4xl mx-auto">
-              <div className="flex items-center justify-between mb-3 text-xs text-slate-600">
-                <span className="font-bold text-slate-800">انتقل لأي سؤال مباشرة:</span>
-                <div className="flex items-center gap-3">
-                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"/> مجاب</span>
-                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"/> مراجع</span>
-                  <span className="flex items-center gap-1"><span className="w-2.5 h-2.5 rounded-full bg-slate-300 inline-block"/> متبقي</span>
-                </div>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {activeQuestions.map((q, idx) => {
-                  const isCurrent = idx === currentQIndex;
-                  const answered = Boolean(answers[q.id]);
-                  const flagged = Boolean(flaggedQuestions[q.id]);
+        {/* ============================================================== */}
+        {/* MOBILE/TABLET PERMANENT QUESTION NAVIGATION STRIP (< lg)       */}
+        {/* ============================================================== */}
+        <div className="lg:hidden bg-white border-b border-blue-100 p-2.5 px-4 sticky top-[57px] z-20 shadow-xs flex items-center gap-2 overflow-x-auto">
+          <span className="text-[11px] font-black text-slate-700 whitespace-nowrap pl-1">
+            الأسئلة ({answeredCount}/{totalQ}):
+          </span>
+          <div className="flex items-center gap-1.5 flex-nowrap">
+            {activeQuestions.map((q, idx) => {
+              const isCurrent = idx === currentQIndex;
+              const answered = Boolean(answers[q.id]);
+              const flagged = Boolean(flaggedQuestions[q.id]);
 
-                  let btnStyle = 'bg-slate-100 text-slate-700 border-slate-200';
-                  if (answered) btnStyle = 'bg-emerald-100 text-emerald-800 border-emerald-300 font-bold';
-                  if (flagged) btnStyle = 'bg-amber-100 text-amber-800 border-amber-300 font-bold';
-                  if (isCurrent) btnStyle += ' ring-2 ring-blue-600';
+              let chipStyle = 'bg-slate-100 text-slate-700 border-slate-200';
+              if (answered) chipStyle = 'bg-emerald-100 text-emerald-900 border-emerald-300 font-bold';
+              if (flagged) chipStyle = 'bg-amber-100 text-amber-900 border-amber-300 font-bold';
+              if (isCurrent) chipStyle += ' ring-2 ring-blue-600 bg-blue-600 text-white border-blue-700 shadow-sm';
+
+              return (
+                <button
+                  key={q.id}
+                  onClick={() => setCurrentQIndex(idx)}
+                  className={`w-8 h-8 rounded-lg text-xs font-bold border flex items-center justify-center flex-shrink-0 transition cursor-pointer ${chipStyle}`}
+                >
+                  {idx + 1}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* ============================================================== */}
+        {/* MAIN TEST WORKSPACE (DUAL PANE: QUESTION + PERMANENT MAP)      */}
+        {/* ============================================================== */}
+        <div className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 flex flex-col lg:flex-row gap-6 items-start">
+          
+          {/* MAIN QUESTION WORKSPACE (RIGHT SIDE ON RTL) */}
+          <main className="flex-1 w-full flex flex-col justify-between space-y-6">
+            <div className="space-y-6">
+              {/* Question Header Card */}
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-bold px-3 py-1.5 rounded-xl border ${badge.color}`}>
+                  {badge.label}
+                </span>
+
+                <button
+                  onClick={() => toggleFlag(currentQ.id)}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                    isFlagged
+                      ? 'bg-amber-100 text-amber-900 border-amber-300'
+                      : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
+                  }`}
+                >
+                  <Bookmark className={`w-4 h-4 ${isFlagged ? 'fill-amber-500 text-amber-500' : 'text-slate-400'}`} />
+                  <span>{isFlagged ? 'محدد للمراجعة' : 'تحديد للمراجعة'}</span>
+                </button>
+              </div>
+
+              {/* Reading Comprehension Passage */}
+              {currentQ.passage && currentQ.passage.trim() !== '' && (
+                <div className="bg-white rounded-3xl p-5 border-2 border-indigo-100 text-slate-800 shadow-sm">
+                  <div className="flex items-center gap-2 mb-2 text-indigo-700 font-bold text-sm">
+                    <BookOpen className="w-4 h-4" />
+                    <span>النص القرائي:</span>
+                  </div>
+                  <div className="text-sm leading-relaxed max-h-48 overflow-y-auto p-3 bg-indigo-50/50 rounded-2xl border border-indigo-100 text-slate-700">
+                    {currentQ.passage}
+                  </div>
+                </div>
+              )}
+
+              {/* Question Stem */}
+              <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-blue-100 shadow-md">
+                <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-2">
+                  نص السؤال:
+                </span>
+                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
+                  {currentQ.content}
+                </h2>
+              </div>
+
+              {/* Options List */}
+              <div className="space-y-3 pt-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-slate-500 block mb-1">
+                    اختر الإجابة الصحيحة:
+                  </span>
+                  {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
+                    <span className="text-xs font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200">
+                      تم التحقق من الإجابة فورياً
+                    </span>
+                  )}
+                </div>
+
+                {currentQ.options.map((rawOption, optIdx) => {
+                  const selectedOption = answers[currentQ.id];
+                  const hasAnswered = Boolean(selectedOption);
+                  const isSelected = selectedOption === rawOption;
+                  const isInstantMode = Boolean(activeQuiz?.showAnswerImmediatelyOnSelect);
+                  
+                  const cleanRawOption = (rawOption || '').trim();
+                  const cleanCorrectAnswer = (currentQ.correct_answer || '').trim();
+                  const isThisOptionCorrect = cleanRawOption === cleanCorrectAnswer || 
+                    cleanOptionText(cleanRawOption) === cleanOptionText(cleanCorrectAnswer);
+
+                  const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                  const letter = optionLetters[optIdx] || `${optIdx + 1}`;
+                  const cleanText = cleanOptionText(rawOption);
+
+                  let optionStyle = 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50 text-slate-800';
+                  let letterStyle = 'bg-slate-100 text-slate-700';
+                  let indicatorContent = <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${isSelected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300'}`}>{isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}</div>;
+
+                  if (isInstantMode && hasAnswered) {
+                    if (isSelected) {
+                      if (isThisOptionCorrect) {
+                        // Selected & Correct
+                        optionStyle = 'bg-emerald-50/90 border-emerald-500 text-emerald-950 shadow-md ring-2 ring-emerald-500/20';
+                        letterStyle = 'bg-emerald-600 text-white font-black shadow-sm';
+                        indicatorContent = (
+                          <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-800 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                            <span>إجابة صحيحة! ✓</span>
+                          </div>
+                        );
+                      } else {
+                        // Selected & Incorrect
+                        optionStyle = 'bg-rose-50/90 border-rose-500 text-rose-950 shadow-md ring-2 ring-rose-500/20';
+                        letterStyle = 'bg-rose-600 text-white font-black shadow-sm';
+                        indicatorContent = (
+                          <div className="flex items-center gap-1.5 bg-rose-100 text-rose-800 px-3 py-1 rounded-xl text-xs font-black border border-rose-300">
+                            <XCircle className="w-4 h-4 text-rose-600" />
+                            <span>إجابة خاطئة ✗</span>
+                          </div>
+                        );
+                      }
+                    } else if (isThisOptionCorrect) {
+                      // Not selected, but this is the actual correct answer!
+                      optionStyle = 'bg-emerald-50/70 border-emerald-400 text-emerald-950 border-dashed';
+                      letterStyle = 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold';
+                      indicatorContent = (
+                        <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-900 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
+                          <Check className="w-4 h-4 text-emerald-600" />
+                          <span>الإجابة النموذجية الصحيحة</span>
+                        </div>
+                      );
+                    } else {
+                      // Other option
+                      optionStyle = 'bg-slate-50/50 border-slate-200 text-slate-400 opacity-60';
+                      letterStyle = 'bg-slate-100 text-slate-400';
+                      indicatorContent = <div className="w-6 h-6 rounded-full border-2 border-slate-200" />;
+                    }
+                  } else {
+                    // Standard mode
+                    if (isSelected) {
+                      optionStyle = 'bg-blue-50/80 border-blue-600 text-blue-950 shadow-md ring-1 ring-blue-600';
+                      letterStyle = 'bg-amber-400 text-slate-950 shadow-sm';
+                    }
+                  }
 
                   return (
                     <button
-                      key={q.id}
-                      onClick={() => {
-                        setCurrentQIndex(idx);
-                        setShowNavDrawer(false);
-                      }}
-                      className={`w-9 h-9 rounded-xl font-bold text-sm border flex items-center justify-center transition cursor-pointer ${btnStyle}`}
+                      key={optIdx}
+                      onClick={() => handleSelectOption(currentQ.id, rawOption)}
+                      className={`w-full text-right p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between cursor-pointer ${optionStyle}`}
                     >
-                      {idx + 1}
+                      <div className="flex items-center gap-3 sm:gap-4 flex-1">
+                        <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm transition ${letterStyle}`}>
+                          {letter}
+                        </span>
+                        <span className="text-base sm:text-lg font-bold">
+                          {cleanText}
+                        </span>
+                      </div>
+
+                      <div>
+                        {indicatorContent}
+                      </div>
                     </button>
                   );
                 })}
               </div>
+
+              {/* Instant Mode Explanation & Feedback Card */}
+              {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
+                <div className="p-5 sm:p-6 rounded-3xl border-2 transition-all animate-in fade-in slide-in-from-top-2 bg-gradient-to-r from-amber-50/90 to-blue-50/90 border-amber-300 shadow-md space-y-3">
+                  <div className="flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-9 h-9 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-sm flex-shrink-0">
+                        <Sparkles className="w-5 h-5" />
+                      </div>
+                      <div>
+                        <h4 className="font-black text-slate-900 text-sm sm:text-base font-['Cairo',sans-serif]">
+                          {cleanOptionText(answers[currentQ.id]) === cleanOptionText(currentQ.correct_answer)
+                            ? 'إجابة صحيحة! أحسنت وممتاز 🎉'
+                            : 'توضيح الإجابة النموذجية 💡'}
+                        </h4>
+                        <span className="text-xs text-slate-600 font-semibold">
+                          الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{cleanOptionText(currentQ.correct_answer)}</strong>
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {currentQ.explanation && currentQ.explanation.trim() !== '' && (
+                    <div className="p-4 bg-white/95 rounded-2xl border border-amber-200 text-xs sm:text-sm text-slate-800 leading-relaxed font-medium shadow-2xs">
+                      <span className="text-amber-900 font-bold block mb-1">طريقة الحل والتوضيح:</span>
+                      <p>{currentQ.explanation}</p>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
-          </div>
-        )}
 
-        {/* Main Test Workspace */}
-        <main className="flex-1 max-w-4xl w-full mx-auto p-4 sm:p-8 flex flex-col justify-between">
-          <div className="space-y-6">
-            {/* Question Header Card */}
-            <div className="flex items-center justify-between">
-              <span className={`text-xs font-bold px-3 py-1.5 rounded-xl border ${badge.color}`}>
-                {badge.label}
-              </span>
-
+            {/* Bottom Navigation */}
+            <div className="pt-6 pb-4 flex items-center justify-between gap-4">
               <button
-                onClick={() => toggleFlag(currentQ.id)}
-                className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
-                  isFlagged
-                    ? 'bg-amber-100 text-amber-900 border-amber-300'
-                    : 'bg-white text-slate-600 border-slate-200 hover:border-slate-300'
-                }`}
+                onClick={() => setCurrentQIndex(prev => Math.max(0, prev - 1))}
+                disabled={currentQIndex === 0}
+                className="px-5 py-3 rounded-2xl bg-white border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold transition disabled:opacity-30 disabled:pointer-events-none flex items-center gap-2 cursor-pointer shadow-sm"
               >
-                <Bookmark className={`w-4 h-4 ${isFlagged ? 'fill-amber-500 text-amber-500' : 'text-slate-400'}`} />
-                <span>{isFlagged ? 'محدد للمراجعة' : 'تحديد للمراجعة'}</span>
+                <ArrowRight className="w-5 h-5 ml-1" />
+                <span>السابق</span>
               </button>
+
+              {currentQIndex < totalQ - 1 ? (
+                <button
+                  onClick={() => setCurrentQIndex(prev => Math.min(totalQ - 1, prev + 1))}
+                  className="px-8 py-3 rounded-2xl bg-[#1777c5] hover:bg-[#1361a2] text-white font-extrabold transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
+                >
+                  <span>التالي</span>
+                  <ArrowLeft className="w-5 h-5 mr-1" />
+                </button>
+              ) : (
+                <button
+                  onClick={() => setShowConfirmModal(true)}
+                  className="px-8 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base transition flex items-center gap-2 shadow-lg cursor-pointer font-['Cairo',sans-serif]"
+                >
+                  <span>مراجعة وتسليم الاختبار</span>
+                  <CheckCircle2 className="w-5 h-5" />
+                </button>
+              )}
+            </div>
+          </main>
+
+          {/* ============================================================== */}
+          {/* DESKTOP PERMANENT QUESTION MAP SIDEBAR (ALWAYS VISIBLE >= lg)  */}
+          {/* ============================================================== */}
+          <aside className="hidden lg:block w-80 bg-white border-2 border-slate-200 rounded-3xl p-5 sticky top-20 shadow-md space-y-4 flex-shrink-0">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="font-black text-slate-900 text-sm font-['Cairo',sans-serif] flex items-center gap-1.5">
+                <CheckSquare className="w-4 h-4 text-blue-600" />
+                <span>خريطة الأسئلة</span>
+              </h3>
+              <span className="bg-blue-50 text-blue-700 font-black text-xs px-2.5 py-0.5 rounded-full border border-blue-200">
+                {answeredCount} من {totalQ} مجاب
+              </span>
             </div>
 
-            {/* Reading Comprehension Passage */}
-            {currentQ.passage && currentQ.passage.trim() !== '' && (
-              <div className="bg-white rounded-3xl p-5 border-2 border-indigo-100 text-slate-800 shadow-sm">
-                <div className="flex items-center gap-2 mb-2 text-indigo-700 font-bold text-sm">
-                  <BookOpen className="w-4 h-4" />
-                  <span>النص القرائي:</span>
-                </div>
-                <div className="text-sm leading-relaxed max-h-48 overflow-y-auto p-3 bg-indigo-50/50 rounded-2xl border border-indigo-100 text-slate-700">
-                  {currentQ.passage}
-                </div>
+            {/* Progress indicator */}
+            <div className="space-y-1.5">
+              <div className="w-full bg-slate-100 rounded-full h-2 overflow-hidden border border-slate-200">
+                <div 
+                  className="bg-blue-600 h-full transition-all duration-300"
+                  style={{ width: `${(answeredCount / totalQ) * 100}%` }}
+                />
               </div>
-            )}
-
-            {/* Question Stem */}
-            <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-blue-100 shadow-md">
-              <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-2">
-                نص السؤال:
-              </span>
-              <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
-                {currentQ.content}
-              </h2>
             </div>
 
-            {/* Options List */}
-            <div className="space-y-3 pt-2">
-              <span className="text-xs font-bold text-slate-500 block mb-1">
-                اختر الإجابة الصحيحة:
+            {/* Status Legend */}
+            <div className="grid grid-cols-2 gap-1.5 text-[11px] text-slate-600 bg-slate-50 p-2.5 rounded-2xl border border-slate-100">
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 inline-block"/>
+                <span>مجاب ({answeredCount})</span>
               </span>
-              {currentQ.options.map((rawOption, optIdx) => {
-                const isSelected = answers[currentQ.id] === rawOption;
-                const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                const letter = optionLetters[optIdx] || `${optIdx + 1}`;
-                const cleanText = cleanOptionText(rawOption);
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-amber-500 inline-block"/>
+                <span>مراجع ({flaggedCount})</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block"/>
+                <span>السؤال الحالي</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-full bg-slate-300 inline-block"/>
+                <span>متبقي ({totalQ - answeredCount})</span>
+              </span>
+            </div>
+
+            {/* Questions Grid Matrix */}
+            <div className="grid grid-cols-5 gap-2 max-h-72 overflow-y-auto pl-1">
+              {activeQuestions.map((q, idx) => {
+                const isCurrent = idx === currentQIndex;
+                const answered = Boolean(answers[q.id]);
+                const flagged = Boolean(flaggedQuestions[q.id]);
+
+                let btnStyle = 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-blue-50';
+                if (answered) btnStyle = 'bg-emerald-100 text-emerald-900 border-emerald-300 font-black';
+                if (flagged) btnStyle = 'bg-amber-100 text-amber-900 border-amber-300 font-black';
+                if (isCurrent) btnStyle += ' ring-2 ring-blue-600 bg-blue-600 text-white font-black shadow-md border-blue-700';
 
                 return (
                   <button
-                    key={optIdx}
-                    onClick={() => handleSelectOption(currentQ.id, rawOption)}
-                    className={`w-full text-right p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between cursor-pointer ${
-                      isSelected
-                        ? 'bg-blue-50/80 border-blue-600 text-blue-950 shadow-md ring-1 ring-blue-600'
-                        : 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50 text-slate-800'
-                    }`}
+                    key={q.id}
+                    onClick={() => setCurrentQIndex(idx)}
+                    className={`h-10 rounded-xl text-xs font-bold border flex items-center justify-center transition cursor-pointer relative ${btnStyle}`}
+                    title={`السؤال ${idx + 1}`}
                   >
-                    <div className="flex items-center gap-3 sm:gap-4 flex-1">
-                      <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm transition ${
-                        isSelected 
-                          ? 'bg-amber-400 text-slate-950 shadow-sm' 
-                          : 'bg-slate-100 text-slate-700'
-                      }`}>
-                        {letter}
-                      </span>
-                      <span className="text-base sm:text-lg font-bold">
-                        {cleanText}
-                      </span>
-                    </div>
-
-                    <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${
-                      isSelected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300'
-                    }`}>
-                      {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
-                    </div>
+                    {idx + 1}
+                    {flagged && (
+                      <span className="w-1.5 h-1.5 rounded-full bg-amber-500 absolute top-1 right-1" />
+                    )}
                   </button>
                 );
               })}
             </div>
-          </div>
 
-          {/* Bottom Navigation */}
-          <div className="pt-8 pb-4 flex items-center justify-between gap-4">
-            <button
-              onClick={() => setCurrentQIndex(prev => Math.max(0, prev - 1))}
-              disabled={currentQIndex === 0}
-              className="px-5 py-3 rounded-2xl bg-white border-2 border-slate-200 hover:border-slate-300 text-slate-700 font-bold transition disabled:opacity-30 disabled:pointer-events-none flex items-center gap-2 cursor-pointer shadow-sm"
-            >
-              <ArrowRight className="w-5 h-5 ml-1" />
-              <span>السابق</span>
-            </button>
-
-            {currentQIndex < totalQ - 1 ? (
+            {/* Quick Actions */}
+            <div className="pt-2 border-t border-slate-100 space-y-2">
               <button
-                onClick={() => setCurrentQIndex(prev => Math.min(totalQ - 1, prev + 1))}
-                className="px-8 py-3 rounded-2xl bg-[#1777c5] hover:bg-[#1361a2] text-white font-extrabold transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
+                onClick={() => toggleFlag(currentQ.id)}
+                className={`w-full py-2 px-3 rounded-xl text-xs font-bold border transition flex items-center justify-center gap-1.5 cursor-pointer ${
+                  isFlagged
+                    ? 'bg-amber-100 text-amber-900 border-amber-300'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-700 border-slate-200'
+                }`}
               >
-                <span>التالي</span>
-                <ArrowLeft className="w-5 h-5 mr-1" />
+                <Bookmark className={`w-3.5 h-3.5 ${isFlagged ? 'fill-amber-500 text-amber-500' : ''}`} />
+                <span>{isFlagged ? 'إلغاء تحديد للمراجعة' : 'تحديد السؤال للمراجعة'}</span>
               </button>
-            ) : (
+
               <button
                 onClick={() => setShowConfirmModal(true)}
-                className="px-8 py-3.5 rounded-2xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-base transition flex items-center gap-2 shadow-lg cursor-pointer font-['Cairo',sans-serif]"
+                className="w-full py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-xs rounded-xl transition shadow-sm cursor-pointer font-['Cairo',sans-serif]"
               >
-                <span>مراجعة وتسليم الاختبار</span>
-                <CheckCircle2 className="w-5 h-5" />
+                تسليم الاختبار وإنهاء
               </button>
-            )}
-          </div>
-        </main>
+            </div>
+          </aside>
+
+        </div>
 
         {/* Confirmation Modal */}
         {showConfirmModal && (
-          <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-            <div className="bg-white border-2 border-slate-200 rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl text-center">
-              <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-4">
-                <CheckCircle2 className="w-8 h-8" />
+          <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-white rounded-3xl p-6 sm:p-8 max-w-md w-full text-center shadow-2xl border-4 border-yellow-400">
+              <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-4">
+                <AlertCircle className="w-8 h-8" />
               </div>
               <h3 className="text-2xl font-black text-slate-900 mb-2 font-['Cairo',sans-serif]">
                 هل أنت جاهز لتسليم الاختبار؟
@@ -840,30 +1131,43 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   }
 
   // ==============================================================
-  // VIEW 5: FULL DETAILED RESULTS & ANALYSIS (LIGHT MODE)
+  // VIEW 5: FULL DETAILED RESULTS & ANALYSIS (WITH COMPLETE REVIEW)
   // ==============================================================
   if (viewState === 'results' && submission) {
     const questions = activeQuestions.length > 0 ? activeQuestions : [];
     const correctCount = submission.score;
     const wrongCount = submission.totalQuestions - correctCount;
+    const canRetry = activeQuiz && (activeQuiz.maxAttempts === 0 || pastSubmissions.length < activeQuiz.maxAttempts);
 
     return (
       <div className="min-h-screen bg-[#f3f7fc] text-slate-800 p-4 sm:p-8 select-none">
         <div className="max-w-4xl mx-auto space-y-8">
           {/* Header */}
-          <div className="flex items-center justify-between border-b-2 border-slate-200 pb-5">
+          <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between border-b-2 border-slate-200 pb-5 gap-3">
             <div>
-              <span className="text-xs font-bold text-blue-600">تقرير نتيجة الاختبار</span>
+              <span className="text-xs font-bold text-blue-600">تقرير نتيجة الاختبار والمراجعة النموذجية</span>
               <h1 className="text-2xl sm:text-3xl font-black text-slate-900 font-['Cairo',sans-serif]">
                 تحليل أداء: {submission.studentName}
               </h1>
             </div>
-            <button
-              onClick={() => setViewState('landing')}
-              className="px-4 py-2 bg-white hover:bg-slate-50 rounded-xl text-sm font-bold text-slate-700 transition border border-slate-200 shadow-sm cursor-pointer"
-            >
-              الرئيسية
-            </button>
+            
+            <div className="flex items-center gap-2">
+              {canRetry && (
+                <button
+                  onClick={handleStartQuiz}
+                  className="px-4 py-2 bg-amber-400 hover:bg-amber-300 rounded-xl text-xs sm:text-sm font-black text-slate-950 transition shadow-sm cursor-pointer font-['Cairo',sans-serif] flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  <span>إعادة الاختبار (محاولة جديدة)</span>
+                </button>
+              )}
+              <button
+                onClick={() => setViewState('landing')}
+                className="px-4 py-2 bg-white hover:bg-slate-50 rounded-xl text-xs sm:text-sm font-bold text-slate-700 transition border border-slate-200 shadow-sm cursor-pointer"
+              >
+                الرئيسية
+              </button>
+            </div>
           </div>
 
           {/* Main Score Hero Card */}
@@ -946,7 +1250,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             <div className="flex items-center justify-between">
               <h3 className="text-xl font-black text-slate-900 font-['Cairo',sans-serif] flex items-center gap-2">
                 <FileText className="w-5 h-5 text-amber-500" />
-                <span>مراجعة الإجابات والحلول النموذجية</span>
+                <span>مراجعة الأسئلة والحلول النموذجية الشاملة</span>
               </h3>
               <span className="text-xs text-slate-500 font-bold">
                 {questions.length} سؤال تم تقييمه
@@ -956,7 +1260,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             {questions.map((q, idx) => {
               const studentAnswer = (submission.answers[q.id] || '').trim();
               const correctAnswer = (q.correct_answer || '').trim();
-              const isCorrect = Boolean(studentAnswer && studentAnswer === correctAnswer);
+              const isCorrect = Boolean(studentAnswer && (studentAnswer === correctAnswer || cleanOptionText(studentAnswer) === cleanOptionText(correctAnswer)));
               const isSkipped = !studentAnswer;
 
               return (
@@ -976,6 +1280,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 border border-slate-200">
                         {getQuestionTypeBadge(q.question_type).label}
                       </span>
+                      <span className="text-xs text-slate-400 font-semibold">{q.title}</span>
                     </div>
 
                     <div className="flex items-center gap-1.5 font-bold text-xs">
@@ -997,6 +1302,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </div>
                   </div>
 
+                  {/* Reading Passage if exists */}
+                  {q.passage && (
+                    <div className="mb-3 p-3 bg-indigo-50/60 rounded-2xl border border-indigo-100 text-xs text-slate-700">
+                      <span className="font-bold text-indigo-900 block mb-1">القطعة:</span>
+                      {q.passage}
+                    </div>
+                  )}
+
                   {/* Question stem */}
                   <h4 className="text-lg font-bold text-slate-900 mb-4 leading-relaxed">
                     {q.content}
@@ -1005,33 +1318,57 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   {/* Answers summary comparison */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
                     <div className={`p-4 rounded-2xl border ${
-                      isCorrect
-                        ? 'bg-emerald-50 border-emerald-300 text-emerald-900'
-                        : 'bg-rose-50 border-rose-300 text-rose-900'
+                      isCorrect 
+                        ? 'bg-emerald-50/70 border-emerald-300 text-emerald-950' 
+                        : 'bg-rose-50/70 border-rose-300 text-rose-950'
                     }`}>
-                      <span className="text-[11px] font-black block mb-1 opacity-80">إجابتك:</span>
-                      <span className="font-bold text-sm">
-                        {studentAnswer || 'لم يتم اختيار إجابة'}
-                      </span>
+                      <span className="block text-xs opacity-75 mb-1 font-semibold">إجابتك:</span>
+                      <span className="text-sm font-bold">{cleanOptionText(studentAnswer) || 'لم تجب على هذا السؤال'}</span>
                     </div>
 
-                    <div className="p-4 rounded-2xl border bg-emerald-50 border-emerald-300 text-emerald-950">
-                      <span className="text-[11px] font-black block mb-1 opacity-80">الإجابة النموذجية:</span>
-                      <span className="font-bold text-sm">
-                        {correctAnswer}
-                      </span>
+                    <div className="p-4 rounded-2xl border bg-emerald-50/70 border-emerald-300 text-emerald-950">
+                      <span className="block text-xs opacity-75 mb-1 font-semibold">الإجابة النموذجية الصحيحة:</span>
+                      <span className="text-sm font-bold">{cleanOptionText(correctAnswer)}</span>
                     </div>
                   </div>
 
-                  {/* Explanation if available */}
-                  {q.explanation && q.explanation.trim() !== '' && (
-                    <div className="bg-amber-50/80 rounded-2xl p-4 border border-amber-200 text-sm text-slate-800">
-                      <span className="font-black text-amber-900 block mb-1 text-xs">
-                        💡 شرح الإجابة وطريقة التفكير:
-                      </span>
-                      <p className="leading-relaxed text-xs text-slate-700">
-                        {q.explanation}
-                      </p>
+                  {/* Options List Preview */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                    {q.options.map((opt, optI) => {
+                      const isChosen = cleanOptionText(studentAnswer) === cleanOptionText(opt);
+                      const isThisCorrect = cleanOptionText(correctAnswer) === cleanOptionText(opt);
+                      const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+
+                      let optBoxStyle = 'bg-slate-50 border-slate-200 text-slate-600';
+                      if (isThisCorrect) optBoxStyle = 'bg-emerald-50 border-emerald-400 text-emerald-950 font-black';
+                      else if (isChosen && !isThisCorrect) optBoxStyle = 'bg-rose-50 border-rose-300 text-rose-900 font-bold';
+
+                      return (
+                        <div key={optI} className={`p-2.5 rounded-xl border text-xs flex items-center justify-between ${optBoxStyle}`}>
+                          <div className="flex items-center gap-2">
+                            <span className="font-bold opacity-75">{letters[optI] || optI + 1}.</span>
+                            <span>{cleanOptionText(opt)}</span>
+                          </div>
+                          {isThisCorrect && (
+                            <span className="text-emerald-700 text-[10px] bg-emerald-100 px-1.5 py-0.5 rounded font-bold">
+                              ✓ صحيحة
+                            </span>
+                          )}
+                          {isChosen && !isThisCorrect && (
+                            <span className="text-rose-700 text-[10px] bg-rose-100 px-1.5 py-0.5 rounded font-bold">
+                              ✗ اختيارك
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Explanation if exists */}
+                  {q.explanation && (
+                    <div className="mt-4 p-4 rounded-2xl bg-amber-50/80 border border-amber-200 text-xs text-amber-950 leading-relaxed">
+                      <strong className="block text-amber-900 mb-1 font-bold">طريقة الحل والتوضيح:</strong>
+                      <p>{q.explanation}</p>
                     </div>
                   )}
                 </div>
@@ -1039,20 +1376,24 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             })}
           </div>
 
-          {/* Action buttons */}
-          <div className="flex flex-col sm:flex-row gap-4 pt-4">
-            <button
-              onClick={() => window.print()}
-              className="flex-1 py-3.5 bg-white hover:bg-slate-50 text-slate-800 font-bold rounded-2xl border-2 border-slate-200 transition shadow-sm cursor-pointer"
-            >
-              طباعة أو حفظ التقرير PDF
-            </button>
+          {/* Bottom Back / Retry Bar */}
+          <div className="pt-4 flex flex-col sm:flex-row items-center justify-between gap-4">
             <button
               onClick={() => setViewState('landing')}
-              className="flex-1 py-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-2xl transition shadow-lg font-['Cairo',sans-serif] cursor-pointer"
+              className="w-full sm:w-auto px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-2xl transition cursor-pointer text-sm"
             >
-              العودة للرئيسية
+              العودة للصفحة الرئيسية
             </button>
+
+            {canRetry && (
+              <button
+                onClick={handleStartQuiz}
+                className="w-full sm:w-auto px-8 py-3.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-2xl transition shadow-lg cursor-pointer text-base font-['Cairo',sans-serif] flex items-center justify-center gap-2"
+              >
+                <RotateCcw className="w-5 h-5" />
+                <span>أداء محاولة جديدة للاختبار</span>
+              </button>
+            )}
           </div>
         </div>
       </div>

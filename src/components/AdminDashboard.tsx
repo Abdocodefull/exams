@@ -539,6 +539,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     maxAttempts: number;
     timeLimitMinutes: number;
     showResultsImmediately: boolean;
+    showAnswerImmediatelyOnSelect?: boolean;
     randomizeOrder: boolean;
     questionIds: string[];
   }) => {
@@ -909,7 +910,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {quiz.questionIds.length} أسئلة
                           </span>
 
-                          <div className="flex items-center gap-1.5">
+                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
+                            {quiz.showAnswerImmediatelyOnSelect && (
+                              <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 text-[11px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1">
+                                <Sparkles className="w-3 h-3 text-emerald-600" />
+                                تدريب فوري
+                              </span>
+                            )}
                             {quiz.password && (
                               <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1">
                                 <Lock className="w-3 h-3 text-amber-600" />
