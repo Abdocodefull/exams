@@ -8,21 +8,45 @@ import { StudentPortal } from './components/StudentPortal';
 import { AdminDashboard } from './components/AdminDashboard';
 
 export default function App() {
-  const [currentView, setCurrentView] = useState<'student' | 'admin'>('student');
-  const [initialQuizId, setInitialQuizId] = useState<string | null>(null);
-
-  // Check URL query parameters on initial load
-  useEffect(() => {
-    const params = new URLSearchParams(window.location.search);
-    const quizParam = params.get('quiz');
-    const adminParam = params.get('admin');
-
-    if (adminParam === 'true') {
-      setCurrentView('admin');
-    } else if (quizParam) {
-      setInitialQuizId(quizParam);
-      setCurrentView('student');
+  // Check URL query parameters synchronously on initial render
+  const [initialQuizId, setInitialQuizId] = useState<string | null>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('quiz') || null;
+    } catch {
+      return null;
     }
+  });
+
+  const [currentView, setCurrentView] = useState<'student' | 'admin'>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('admin') === 'true') return 'admin';
+      return 'student';
+    } catch {
+      return 'student';
+    }
+  });
+
+  // Keep synced with browser history & URL changes
+  useEffect(() => {
+    const handleUrlSync = () => {
+      const params = new URLSearchParams(window.location.search);
+      const quizParam = params.get('quiz');
+      const adminParam = params.get('admin');
+
+      if (adminParam === 'true') {
+        setCurrentView('admin');
+      } else {
+        setCurrentView('student');
+        if (quizParam) {
+          setInitialQuizId(quizParam);
+        }
+      }
+    };
+
+    window.addEventListener('popstate', handleUrlSync);
+    return () => window.removeEventListener('popstate', handleUrlSync);
   }, []);
 
   const handleOpenTeacherLogin = () => {

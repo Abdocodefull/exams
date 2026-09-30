@@ -40,10 +40,26 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   onOpenTeacherLogin, 
   initialQuizId 
 }) => {
+  // Extract quiz ID from prop or directly from window.location.search
+  const effectiveQuizId = useMemo(() => {
+    if (initialQuizId) return initialQuizId;
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return params.get('quiz') || null;
+    } catch {
+      return null;
+    }
+  }, [initialQuizId]);
+
   // Navigation states: 'landing' | 'entry' | 'taking' | 'pending_results' | 'results'
-  const [viewState, setViewState] = useState<'landing' | 'entry' | 'taking' | 'pending_results' | 'results'>(
-    initialQuizId ? 'entry' : 'landing'
-  );
+  const [viewState, setViewState] = useState<'landing' | 'entry' | 'taking' | 'pending_results' | 'results'>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      return (initialQuizId || params.get('quiz')) ? 'entry' : 'landing';
+    } catch {
+      return initialQuizId ? 'entry' : 'landing';
+    }
+  });
 
   // Active quiz data
   const [activeQuiz, setActiveQuiz] = useState<Quiz | null>(null);
@@ -54,7 +70,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [studentName, setStudentName] = useState<string>(() => {
     return localStorage.getItem('qudrat_saved_student_name') || '';
   });
-  const [testCodeInput, setTestCodeInput] = useState(initialQuizId || '');
+  const [testCodeInput, setTestCodeInput] = useState(effectiveQuizId || '');
   const [quizPassword, setQuizPassword] = useState('');
   const [entryError, setEntryError] = useState('');
   const [loadingQuiz, setLoadingQuiz] = useState(false);
@@ -84,12 +100,14 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
     return id;
   }, []);
 
-  // If initialQuizId was provided via shared URL, load its details directly
+  // If effectiveQuizId was provided via shared URL, load its details directly
   useEffect(() => {
-    if (initialQuizId) {
-      loadSpecificQuiz(initialQuizId);
+    if (effectiveQuizId) {
+      setViewState('entry');
+      setTestCodeInput(effectiveQuizId);
+      loadSpecificQuiz(effectiveQuizId);
     }
-  }, [initialQuizId]);
+  }, [effectiveQuizId]);
 
   // Check past submissions whenever activeQuiz changes or studentName is typed
   useEffect(() => {
@@ -117,6 +135,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const loadSpecificQuiz = async (quizId: string) => {
     setLoadingQuiz(true);
     setEntryError('');
+    setViewState('entry');
     try {
       const details = await api.getQuizById(quizId);
       if (details && details.quiz) {
