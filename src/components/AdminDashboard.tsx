@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { Question, Quiz, StudentSubmission } from '../types';
 import { api } from '../services/api';
 import { BrandLogo } from './BrandLogo';
+import { ConfirmModal } from './ConfirmModal';
+import { QuizBuilderStudio } from './QuizBuilderStudio';
 import { 
   FileText, 
   HelpCircle, 
@@ -48,6 +50,85 @@ function cleanOptionText(option: string): string {
   return option.replace(/^[أ-يA-Za-z0-9][\.\-\:\)]\s*/, '').trim();
 }
 
+function parseSmartOptions(rawOptions: any): string[] {
+  if (Array.isArray(rawOptions)) {
+    return rawOptions.map(o => String(o).trim()).filter(Boolean);
+  }
+  if (typeof rawOptions === 'string') {
+    const trimmed = rawOptions.trim();
+    if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        if (Array.isArray(parsed)) {
+          return parsed.map(o => String(o).trim()).filter(Boolean);
+        }
+      } catch {}
+    }
+    if (trimmed.includes('\n')) {
+      return trimmed.split('\n').map(o => o.trim()).filter(Boolean);
+    }
+    if (trimmed.includes(',')) {
+      return trimmed.split(',').map(o => o.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+    }
+    if (trimmed) return [trimmed];
+  }
+  return [];
+}
+
+function smartParseQuestionsJson(rawText: string): any[] {
+  if (!rawText || !rawText.trim()) return [];
+  let cleaned = rawText.trim();
+  
+  // 1. Remove trailing commas before } or ]
+  cleaned = cleaned.replace(/,\s*([\]}])/g, '$1');
+  
+  // 2. If it ends with a comma, strip trailing comma and ensure brackets match
+  cleaned = cleaned.replace(/,\s*$/, '');
+  if (cleaned.startsWith('[') && !cleaned.endsWith(']')) {
+    cleaned += ']';
+  } else if (cleaned.startsWith('{') && !cleaned.endsWith('}') && !cleaned.includes(']')) {
+    cleaned += '}';
+  }
+
+  // 3. Try parsing
+  let parsed: any;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (err: any) {
+    if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+      try {
+        parsed = JSON.parse(`[${cleaned}]`);
+      } catch {
+        throw new Error(err.message || 'خطأ في بنية كود الـ JSON');
+      }
+    } else {
+      throw new Error(err.message || 'خطأ في بنية كود الـ JSON');
+    }
+  }
+
+  const list = Array.isArray(parsed) ? parsed : (parsed.questions || [parsed]);
+  if (!Array.isArray(list) || list.length === 0) {
+    throw new Error('لم يتم العثور على مصفوفة أسئلة صالحة');
+  }
+
+  // 4. Normalize every question so options and fields are 100% clean
+  return list.map((item: any, idx: number) => {
+    const options = parseSmartOptions(item.options);
+    return {
+      id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
+      question_type: item.question_type || 'verbal_analogy',
+      title: item.title || `سؤال ${idx + 1}`,
+      content: item.content || item.question || '',
+      options,
+      correct_answer: item.correct_answer || options[0] || '',
+      explanation: item.explanation || '',
+      passage: item.passage || '',
+      course_id: item.course_id || '',
+      created_by: item.created_by || ''
+    };
+  });
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ 
   onBackToPortal, 
   onOpenQuizAsStudent 
@@ -75,9 +156,39 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [showAddQuestionModal, setShowAddQuestionModal] = useState(false);
   const [showUploadModal, setShowUploadModal] = useState(false);
   const [showCreateQuizModal, setShowCreateQuizModal] = useState(false);
-  const [editingQuizId, setEditingQuizId] = useState<string | null>(null);
+  const [editingQuiz, setEditingQuiz] = useState<Quiz | null>(null);
   const [showShareModal, setShowShareModal] = useState<Quiz | null>(null);
   const [viewingSubmission, setViewingSubmission] = useState<StudentSubmission | null>(null);
+
+  // In-app Confirmation Modal State
+  const [confirmModal, setConfirmModal] = useState<{
+    isOpen: boolean;
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    isDestructive?: boolean;
+    onConfirm: () => void;
+  } | null>(null);
+
+  const openConfirmModal = (opts: {
+    title: string;
+    message: string;
+    confirmLabel?: string;
+    isDestructive?: boolean;
+    onConfirm: () => void;
+  }) => {
+    setConfirmModal({
+      isOpen: true,
+      title: opts.title,
+      message: opts.message,
+      confirmLabel: opts.confirmLabel || 'تأكيد الحذف',
+      isDestructive: opts.isDestructive !== false,
+      onConfirm: () => {
+        opts.onConfirm();
+        setConfirmModal(null);
+      }
+    });
+  };
 
   // Change Password Modal State
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
@@ -95,7 +206,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setTimeout(() => setToastMessage(''), 3000);
   };
 
-  // Form states for manual question creation
+  // Form states for manual question creation & editing
+  const [editingQuestionId, setEditingQuestionId] = useState<string | null>(null);
   const [newQTitle, setNewQTitle] = useState('');
   const [newQType, setNewQType] = useState('verbal_analogy');
   const [newQContent, setNewQContent] = useState('');
@@ -204,31 +316,75 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  // Save manual single question
+  const handleOpenEditQuestion = (q: Question) => {
+    setEditingQuestionId(q.id);
+    setNewQTitle(q.title || '');
+    setNewQType(q.question_type || 'verbal_analogy');
+    setNewQContent(q.content || '');
+    setNewQOptions(q.options && q.options.length > 0 ? [...q.options] : ['أ. ', 'ب. ', 'ج. ', 'د. ']);
+    setNewQCorrectAnswer(q.correct_answer || (q.options && q.options[0]) || '');
+    setNewQExplanation(q.explanation || '');
+    setNewQPassage(q.passage || '');
+    setShowAddQuestionModal(true);
+  };
+
+  const handleOpenAddQuestion = () => {
+    setEditingQuestionId(null);
+    setNewQTitle('');
+    setNewQType('verbal_analogy');
+    setNewQContent('');
+    setNewQExplanation('');
+    setNewQPassage('');
+    setNewQOptions(['أ. ', 'ب. ', 'ج. ', 'د. ']);
+    setNewQCorrectAnswer('');
+    setShowAddQuestionModal(true);
+  };
+
+  // Save manual single question (Add or Update)
   const handleSaveSingleQuestion = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newQContent.trim()) {
-      alert('الرجاء كتابة نص السؤال');
+      triggerToast('الرجاء كتابة نص السؤال');
       return;
     }
-    if (!newQCorrectAnswer.trim()) {
-      alert('الرجاء اختيار أو تحديد الإجابة الصحيحة');
+    const cleanOpts = newQOptions.map(o => o.trim()).filter(Boolean);
+    if (cleanOpts.length === 0) {
+      triggerToast('الرجاء كتابة خيارات السؤال');
       return;
     }
+    const correctAns = newQCorrectAnswer.trim() || cleanOpts[0];
 
-    const created = await api.addQuestion({
-      title: newQTitle.trim() || `سؤال ${questions.length + 1}`,
-      question_type: newQType,
-      content: newQContent.trim(),
-      options: newQOptions.map(o => o.trim()).filter(Boolean),
-      correct_answer: newQCorrectAnswer.trim(),
-      explanation: newQExplanation.trim(),
-      passage: newQPassage.trim()
-    });
+    if (editingQuestionId) {
+      const updated = await api.updateQuestion(editingQuestionId, {
+        title: newQTitle.trim() || 'سؤال',
+        question_type: newQType,
+        content: newQContent.trim(),
+        options: cleanOpts,
+        correct_answer: correctAns,
+        explanation: newQExplanation.trim(),
+        passage: newQPassage.trim()
+      });
+      if (updated) {
+        setQuestions(prev => prev.map(q => q.id === editingQuestionId ? updated : q));
+        setShowAddQuestionModal(false);
+        setEditingQuestionId(null);
+        triggerToast('تم حفظ تعديلات السؤال بنجاح ✨');
+      }
+    } else {
+      const created = await api.addQuestion({
+        title: newQTitle.trim() || `سؤال ${questions.length + 1}`,
+        question_type: newQType,
+        content: newQContent.trim(),
+        options: cleanOpts,
+        correct_answer: correctAns,
+        explanation: newQExplanation.trim(),
+        passage: newQPassage.trim()
+      });
 
-    setQuestions(prev => [created, ...prev]);
-    setShowAddQuestionModal(false);
-    triggerToast('تمت إضافة السؤال بنجاح ✨');
+      setQuestions(prev => [created, ...prev]);
+      setShowAddQuestionModal(false);
+      triggerToast('تمت إضافة السؤال بنجاح ✨');
+    }
 
     // Reset form
     setNewQTitle('');
@@ -237,14 +393,47 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     setNewQPassage('');
     setNewQOptions(['أ. ', 'ب. ', 'ج. ', 'د. ']);
     setNewQCorrectAnswer('');
+    setEditingQuestionId(null);
   };
 
-  const handleDeleteQuestion = async (id: string) => {
-    if (window.confirm('هل أنت متأكد من حذف هذا السؤال من بنك الأسئلة؟')) {
-      await api.deleteQuestion(id);
-      setQuestions(prev => prev.filter(q => q.id !== id));
-      triggerToast('تم حذف السؤال');
+  const handleDeleteQuestion = (id: string) => {
+    const q = questions.find(item => item.id === id);
+    openConfirmModal({
+      title: 'حذف السؤال من بنك الأسئلة',
+      message: `هل أنت متأكد من رغبتك في حذف السؤال "${q?.title || q?.content || id}"؟`,
+      confirmLabel: 'تأكيد الحذف',
+      isDestructive: true,
+      onConfirm: async () => {
+        await api.deleteQuestion(id);
+        setQuestions(prev => prev.filter(item => item.id !== id));
+        triggerToast('تم حذف السؤال بنجاح 🗑️');
+      }
+    });
+  };
+
+  const handleClearAllQuestions = () => {
+    if (questions.length === 0) {
+      triggerToast('بنك الأسئلة فارغ بالفعل!');
+      return;
     }
+    openConfirmModal({
+      title: '⚠️ تحذير: حذف جميع الأسئلة',
+      message: `هل أنت متأكد تماماً من رغبتك في حذف جميع الأسئلة (${questions.length} سؤال) نهائياً من بنك الأسئلة؟ لا يمكن التراجع عن هذا الإجراء.`,
+      confirmLabel: 'نعم، احذف جميع الأسئلة',
+      isDestructive: true,
+      onConfirm: async () => {
+        setLoading(true);
+        try {
+          await api.clearAllQuestions();
+          setQuestions([]);
+          triggerToast('تم إفراغ وحذف جميع الأسئلة من البنك بنجاح 🗑️');
+        } catch {
+          triggerToast('حدث خطأ أثناء حذف الأسئلة');
+        } finally {
+          setLoading(false);
+        }
+      }
+    });
   };
 
   // Handle JSON file upload
@@ -258,11 +447,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       try {
         const text = event.target?.result as string;
         setUploadJsonText(text);
-        const parsed = JSON.parse(text);
-        const list = Array.isArray(parsed) ? parsed : parsed.questions || [];
-        if (!Array.isArray(list) || list.length === 0) {
-          throw new Error('لم يتم العثور على مصفوفة أسئلة صالحة داخل الملف');
-        }
+        const list = smartParseQuestionsJson(text);
         setUploadParsedQuestions(list);
       } catch (err: any) {
         setUploadError(`خطأ في قراءة ملف JSON: ${err.message}`);
@@ -338,85 +523,63 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // QUIZZES HANDLERS (CREATE & EDIT & VIEW RESULTS)
   // =========================================================
   const handleOpenCreateQuiz = () => {
-    setEditingQuizId(null);
-    setQuizFormTitle('');
-    setQuizFormDesc('');
-    setQuizFormPassword('');
-    setQuizFormMaxAttempts(1);
-    setQuizFormTimeLimit(15);
-    setQuizFormShowResultsImmediately(true);
-    setQuizFormRandomizeOrder(false);
-    setQuizFormSelectedQuestions([]);
+    setEditingQuiz(null);
     setShowCreateQuizModal(true);
   };
 
   const handleOpenEditQuiz = (quiz: Quiz) => {
-    setEditingQuizId(quiz.id);
-    setQuizFormTitle(quiz.title);
-    setQuizFormDesc(quiz.description || '');
-    setQuizFormPassword(quiz.password || '');
-    setQuizFormMaxAttempts(quiz.maxAttempts);
-    setQuizFormTimeLimit(quiz.timeLimitMinutes);
-    setQuizFormShowResultsImmediately(quiz.showResultsImmediately);
-    setQuizFormRandomizeOrder(quiz.randomizeOrder);
-    setQuizFormSelectedQuestions([...quiz.questionIds]);
+    setEditingQuiz(quiz);
     setShowCreateQuizModal(true);
   };
 
-  const handleSaveQuiz = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!quizFormTitle.trim()) {
-      alert('الرجاء كتابة عنوان الاختبار');
-      return;
-    }
-    if (quizFormSelectedQuestions.length === 0) {
-      alert('الرجاء تحديد سؤال واحد على الأقل للاختبار');
-      return;
-    }
-
-    if (editingQuizId) {
-      // Update existing quiz
-      const updated = await api.updateQuiz(editingQuizId, {
-        title: quizFormTitle.trim(),
-        description: quizFormDesc.trim(),
-        password: quizFormPassword.trim(),
-        maxAttempts: Number(quizFormMaxAttempts),
-        timeLimitMinutes: Number(quizFormTimeLimit),
-        showResultsImmediately: quizFormShowResultsImmediately,
-        randomizeOrder: quizFormRandomizeOrder,
-        questionIds: quizFormSelectedQuestions
-      });
-
+  const handleSaveStudioQuiz = async (quizData: {
+    title: string;
+    description: string;
+    password?: string;
+    maxAttempts: number;
+    timeLimitMinutes: number;
+    showResultsImmediately: boolean;
+    randomizeOrder: boolean;
+    questionIds: string[];
+  }) => {
+    if (editingQuiz) {
+      // Update existing
+      const updated = await api.updateQuiz(editingQuiz.id, quizData);
       if (updated) {
-        setQuizzes(prev => prev.map(q => q.id === editingQuizId ? updated : q));
+        setQuizzes(prev => prev.map(q => q.id === editingQuiz.id ? updated : q));
         setShowCreateQuizModal(false);
-        setEditingQuizId(null);
+        setEditingQuiz(null);
         triggerToast('تم حفظ تعديلات الاختبار بنجاح ✅');
       }
     } else {
-      // Create new quiz
+      // Create new
       const created = await api.createQuiz({
-        title: quizFormTitle.trim(),
-        description: quizFormDesc.trim(),
-        password: quizFormPassword.trim(),
-        maxAttempts: Number(quizFormMaxAttempts),
-        timeLimitMinutes: Number(quizFormTimeLimit),
-        showResultsImmediately: quizFormShowResultsImmediately,
-        resultsReleased: quizFormShowResultsImmediately,
-        randomizeOrder: quizFormRandomizeOrder,
-        questionIds: quizFormSelectedQuestions
+        ...quizData,
+        resultsReleased: quizData.showResultsImmediately
       });
-
       setQuizzes(prev => [created, ...prev]);
       setShowCreateQuizModal(false);
-      triggerToast('تم إنشاء الاختبار بنجاح 🚀');
+      triggerToast('تم إنشاء الاختبار ونشره بنجاح 🚀');
     }
+  };
 
-    // Reset
-    setQuizFormTitle('');
-    setQuizFormDesc('');
-    setQuizFormPassword('');
-    setQuizFormSelectedQuestions([]);
+  const handleStudioUpdateQuestion = async (qId: string, updates: Partial<Question>): Promise<Question | null> => {
+    const updated = await api.updateQuestion(qId, updates);
+    if (updated) {
+      setQuestions(prev => prev.map(q => q.id === qId ? updated : q));
+    }
+    return updated;
+  };
+
+  const handleStudioAddQuestion = async (newQ: Omit<Question, 'id'>): Promise<Question> => {
+    const created = await api.addQuestion(newQ);
+    setQuestions(prev => [created, ...prev]);
+    return created;
+  };
+
+  const handleStudioDeleteQuestion = async (qId: string): Promise<void> => {
+    await api.deleteQuestion(qId);
+    setQuestions(prev => prev.filter(q => q.id !== qId));
   };
 
   const handleViewQuizResults = (quizId: string) => {
@@ -440,20 +603,19 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleDeleteQuiz = async (id: string) => {
-    if (window.confirm('هل تريد حذف هذا الاختبار نهائياً؟')) {
-      await api.deleteQuiz(id);
-      setQuizzes(prev => prev.filter(q => q.id !== id));
-      triggerToast('تم حذف الاختبار');
-    }
-  };
-
-  const handleRandomSelectQuestions = () => {
-    const available = [...questions];
-    available.sort(() => Math.random() - 0.5);
-    const chosen = available.slice(0, Math.min(randomSelectCount, available.length)).map(q => q.id);
-    setQuizFormSelectedQuestions(chosen);
-    triggerToast(`تم اختيار ${chosen.length} أسئلة عشوائياً`);
+  const handleDeleteQuiz = (id: string) => {
+    const q = quizzes.find(item => item.id === id);
+    openConfirmModal({
+      title: 'حذف الاختبار نهائياً',
+      message: `هل أنت متأكد من رغبتك في حذف اختبار "${q?.title || id}"؟ سيتم حذف الاختبار وسيبقى بنك الأسئلة محفوظاً كما هو.`,
+      confirmLabel: 'تأكيد الحذف',
+      isDestructive: true,
+      onConfirm: async () => {
+        await api.deleteQuiz(id);
+        setQuizzes(prev => prev.filter(item => item.id !== id));
+        triggerToast('تم حذف الاختبار بنجاح 🗑️');
+      }
+    });
   };
 
   // Submissions Handlers
@@ -465,12 +627,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     }
   };
 
-  const handleDeleteSubmission = async (subId: string) => {
-    if (window.confirm('هل تريد حذف محاولة هذا الطالب؟ سيمكنه ذلك من إعادة الاختبار مجدداً.')) {
-      await api.deleteSubmission(subId);
-      setSubmissions(prev => prev.filter(s => s.id !== subId));
-      triggerToast('تم حذف المحاولة بنجاح');
-    }
+  const handleDeleteSubmission = (subId: string) => {
+    const sub = submissions.find(s => s.id === subId);
+    openConfirmModal({
+      title: 'حذف محاولة الطالب',
+      message: `هل تريد حذف محاولة الطالب "${sub?.studentName}"؟ سيمكنه ذلك من أداء الاختبار مجدداً.`,
+      confirmLabel: 'حذف المحاولة',
+      isDestructive: true,
+      onConfirm: async () => {
+        await api.deleteSubmission(subId);
+        setSubmissions(prev => prev.filter(s => s.id !== subId));
+        if (viewingSubmission?.id === subId) setViewingSubmission(null);
+        triggerToast('تم حذف المحاولة بنجاح');
+      }
+    });
   };
 
   const handleExportCsv = () => {
@@ -876,12 +1046,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </button>
 
                 <button
-                  onClick={() => setShowAddQuestionModal(true)}
+                  onClick={handleOpenAddQuestion}
                   className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
                 >
                   <Plus className="w-4 h-4" />
                   <span>إضافة سؤال يدوي</span>
                 </button>
+
+                {questions.length > 0 && (
+                  <button
+                    onClick={handleClearAllQuestions}
+                    className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                    title="حذف جميع الأسئلة من بنك الأسئلة"
+                  >
+                    <Trash2 className="w-4 h-4 text-rose-600" />
+                    <span>حذف جميع الأسئلة ({questions.length})</span>
+                  </button>
+                )}
               </div>
             </div>
 
@@ -937,13 +1118,23 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       <h3 className="font-bold text-slate-900 text-sm">{q.title}</h3>
                     </div>
 
-                    <button
-                      onClick={() => handleDeleteQuestion(q.id)}
-                      className="p-1.5 text-slate-400 hover:text-rose-600 transition cursor-pointer"
-                      title="حذف السؤال"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
+                    <div className="flex items-center gap-1">
+                      <button
+                        onClick={() => handleOpenEditQuestion(q)}
+                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                        title="تعديل السؤال"
+                      >
+                        <Pencil className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        onClick={() => handleDeleteQuestion(q.id)}
+                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                        title="حذف السؤال"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
 
                   {/* Stem */}
@@ -1175,253 +1366,36 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       </main>
 
       {/* ==================================================== */}
-      {/* MODAL 1: CREATE / EDIT QUIZ (WITH FULL OPTIONS LIST) */}
+      {/* FULL-PAGE QUIZ BUILDER STUDIO                        */}
       {/* ==================================================== */}
       {showCreateQuizModal && (
-        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white border-2 border-slate-200 rounded-3xl p-6 sm:p-8 max-w-3xl w-full max-h-[92vh] overflow-y-auto shadow-2xl">
-            <div className="flex items-center justify-between mb-6 border-b border-slate-100 pb-4">
-              <h2 className="text-xl font-black text-slate-900 font-['Cairo',sans-serif] flex items-center gap-2">
-                {editingQuizId ? <Pencil className="w-5 h-5 text-blue-600" /> : <Plus className="w-5 h-5 text-amber-500" />}
-                <span>{editingQuizId ? 'تعديل الاختبار والإعدادات' : 'إنشاء اختبار قدرات جديد'}</span>
-              </h2>
-              <button
-                onClick={() => {
-                  setShowCreateQuizModal(false);
-                  setEditingQuizId(null);
-                }}
-                className="text-slate-400 hover:text-slate-700 cursor-pointer font-bold text-lg"
-              >
-                ✕
-              </button>
-            </div>
+        <QuizBuilderStudio
+          initialQuiz={editingQuiz}
+          questions={questions}
+          onSaveQuiz={handleSaveStudioQuiz}
+          onUpdateQuestion={handleStudioUpdateQuestion}
+          onAddQuestion={handleStudioAddQuestion}
+          onDeleteQuestion={handleStudioDeleteQuestion}
+          onClose={() => {
+            setShowCreateQuizModal(false);
+            setEditingQuiz(null);
+          }}
+        />
+      )}
 
-            <form onSubmit={handleSaveQuiz} className="space-y-4">
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  عنوان الاختبار <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  value={quizFormTitle}
-                  onChange={e => setQuizFormTitle(e.target.value)}
-                  placeholder="مثال: الاختبار التجريبي الأول - قسم التناظر والكمي"
-                  required
-                  className="w-full px-4 py-2.5 bg-white border-2 border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-600 text-sm font-semibold"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  وصف أو تعليمات الاختبار
-                </label>
-                <textarea
-                  value={quizFormDesc}
-                  onChange={e => setQuizFormDesc(e.target.value)}
-                  placeholder="مثال: يرجى حل جميع الأسئلة خلال الوقت المحدد..."
-                  rows={2}
-                  className="w-full px-4 py-2 bg-white border-2 border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-blue-600 text-xs"
-                />
-              </div>
-
-              {/* Security & Time Limit Controls */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 bg-slate-50 p-4 rounded-2xl border border-slate-200">
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Lock className="w-3.5 h-3.5 text-amber-600" />
-                    <span>كلمة المرور للدخول (اختياري)</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={quizFormPassword}
-                    onChange={e => setQuizFormPassword(e.target.value)}
-                    placeholder="اتركه فارغاً إن كان عاماً"
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 text-xs"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Users className="w-3.5 h-3.5 text-blue-600" />
-                    <span>عدد المحاولات المسموحة</span>
-                  </label>
-                  <select
-                    value={quizFormMaxAttempts}
-                    onChange={e => setQuizFormMaxAttempts(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 text-xs font-bold"
-                  >
-                    <option value={1}>محاولة واحدة فقط (رسمي)</option>
-                    <option value={2}>محاولتان</option>
-                    <option value={3}>3 محاولات</option>
-                    <option value={0}>محاولات غير محدودة (تدريبي)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Clock className="w-3.5 h-3.5 text-emerald-600" />
-                    <span>الوقت المحدد للاختبار</span>
-                  </label>
-                  <select
-                    value={quizFormTimeLimit}
-                    onChange={e => setQuizFormTimeLimit(Number(e.target.value))}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 text-xs font-bold"
-                  >
-                    <option value={0}>بدون وقت محدد (مفتوح)</option>
-                    <option value={5}>5 دقائق</option>
-                    <option value={10}>10 دقائق</option>
-                    <option value={15}>15 دقيقة</option>
-                    <option value={30}>30 دقيقة</option>
-                    <option value={45}>45 دقيقة</option>
-                    <option value={60}>ساعة كاملة (60 دقيقة)</option>
-                  </select>
-                </div>
-
-                <div>
-                  <label className="block text-xs font-bold text-slate-700 mb-1 flex items-center gap-1">
-                    <Eye className="w-3.5 h-3.5 text-purple-600" />
-                    <span>ظهور النتائج والإجابات بعد التسليم</span>
-                  </label>
-                  <select
-                    value={quizFormShowResultsImmediately ? 'yes' : 'no'}
-                    onChange={e => setQuizFormShowResultsImmediately(e.target.value === 'yes')}
-                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-slate-900 text-xs font-bold"
-                  >
-                    <option value="yes">تظهر النتيجة للطالب فور الانتهاء مباشرة</option>
-                    <option value="no">تُخفى النتيجة حتى يعتمدها المعلم لاحقاً</option>
-                  </select>
-                </div>
-              </div>
-
-              {/* Questions Picker with FULL OPTIONS SHOWN AS REQUESTED */}
-              <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-black text-slate-900">
-                    اختر الأسئلة للاختبار (محدد حالياً: {quizFormSelectedQuestions.length} سؤال من أصل {questions.length})
-                  </label>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-slate-500">أو عشوائي:</span>
-                    <input
-                      type="number"
-                      min={1}
-                      max={questions.length}
-                      value={randomSelectCount}
-                      onChange={e => setRandomSelectCount(Number(e.target.value))}
-                      className="w-14 px-2 py-1 bg-white border border-slate-300 rounded-lg text-xs text-center text-slate-900 font-bold"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleRandomSelectQuestions}
-                      className="px-2.5 py-1 bg-[#1777c5] hover:bg-[#1361a2] text-white rounded-lg text-xs font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Shuffle className="w-3 h-3" />
-                      <span>اختيار عشوائي</span>
-                    </button>
-                  </div>
-                </div>
-
-                {/* Question List showing each question WITH ITS OPTIONS */}
-                <div className="max-h-72 overflow-y-auto space-y-3 bg-slate-50 p-3 rounded-2xl border-2 border-slate-200">
-                  {questions.map((q, qIndex) => {
-                    const isChecked = quizFormSelectedQuestions.includes(q.id);
-                    return (
-                      <div
-                        key={q.id}
-                        className={`p-3.5 rounded-2xl border-2 transition ${
-                          isChecked 
-                            ? 'bg-blue-50/90 border-blue-500 shadow-sm' 
-                            : 'bg-white border-slate-200 hover:border-slate-300'
-                        }`}
-                      >
-                        <div className="flex items-start gap-3">
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            id={`q-check-${q.id}`}
-                            onChange={() => {
-                              if (isChecked) {
-                                setQuizFormSelectedQuestions(prev => prev.filter(id => id !== q.id));
-                              } else {
-                                setQuizFormSelectedQuestions(prev => [...prev, q.id]);
-                              }
-                            }}
-                            className="mt-1 w-4 h-4 rounded text-blue-600 focus:ring-0 cursor-pointer"
-                          />
-                          <div className="flex-1">
-                            <label htmlFor={`q-check-${q.id}`} className="cursor-pointer block">
-                              <div className="flex items-center gap-2 mb-1">
-                                <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-blue-100 text-blue-800">
-                                  {q.question_type === 'verbal_analogy' ? 'تناظر لفظي' :
-                                   q.question_type === 'sentence_completion' ? 'إكمال الجمل' :
-                                   q.question_type === 'contextual_error' ? 'الخطأ السياقي' :
-                                   q.question_type === 'reading_comprehension' ? 'استيعاب المقروء' :
-                                   q.question_type === 'quantitative' ? 'كمي' : q.question_type}
-                                </span>
-                                <span className="text-xs text-slate-500 font-semibold">{q.title}</span>
-                              </div>
-                              <p className="font-black text-slate-900 text-sm mb-2 leading-relaxed">
-                                {q.content}
-                              </p>
-                            </label>
-
-                            {/* Full Options Display for this question */}
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
-                              {q.options.map((opt, optIdx) => {
-                                const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
-                                const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                                const letter = letters[optIdx] || `${optIdx + 1}`;
-                                const cleanText = cleanOptionText(opt);
-
-                                return (
-                                  <div
-                                    key={optIdx}
-                                    className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border flex items-center justify-between ${
-                                      isCorrect
-                                        ? 'bg-emerald-50 border-emerald-400 text-emerald-950 font-bold'
-                                        : 'bg-slate-100/70 border-slate-200 text-slate-700'
-                                    }`}
-                                  >
-                                    <div className="flex items-center gap-1.5 truncate">
-                                      <span className="font-bold text-slate-500">{letter}.</span>
-                                      <span className="truncate">{cleanText}</span>
-                                    </div>
-                                    {isCorrect && (
-                                      <span className="text-emerald-600 font-bold flex-shrink-0 mr-1 text-[11px]">✓ الإجابة</span>
-                                    )}
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="flex gap-3 pt-4 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setShowCreateQuizModal(false);
-                    setEditingQuizId(null);
-                  }}
-                  className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
-                >
-                  إلغاء
-                </button>
-                <button
-                  type="submit"
-                  className="flex-1 py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-md font-['Cairo',sans-serif] cursor-pointer"
-                >
-                  {editingQuizId ? 'حفظ تعديلات الاختبار' : 'حفظ ونشر الاختبار'}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
+      {/* ==================================================== */}
+      {/* IN-APP CONFIRMATION MODAL                            */}
+      {/* ==================================================== */}
+      {confirmModal && (
+        <ConfirmModal
+          isOpen={confirmModal.isOpen}
+          title={confirmModal.title}
+          message={confirmModal.message}
+          confirmLabel={confirmModal.confirmLabel}
+          isDestructive={confirmModal.isDestructive}
+          onConfirm={confirmModal.onConfirm}
+          onCancel={() => setConfirmModal(null)}
+        />
       )}
 
       {/* ==================================================== */}
@@ -1475,14 +1449,22 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <textarea
                 value={uploadJsonText}
                 onChange={e => {
-                  setUploadJsonText(e.target.value);
+                  const val = e.target.value;
+                  setUploadJsonText(val);
+                  if (!val.trim()) {
+                    setUploadParsedQuestions([]);
+                    setUploadError('');
+                    return;
+                  }
                   try {
-                    const parsed = JSON.parse(e.target.value);
-                    const list = Array.isArray(parsed) ? parsed : parsed.questions || [];
+                    const list = smartParseQuestionsJson(val);
                     setUploadParsedQuestions(list);
                     setUploadError('');
-                  } catch {
+                  } catch (err: any) {
                     setUploadParsedQuestions([]);
+                    if (val.trim().length > 15) {
+                      setUploadError(err.message || 'خطأ في تنسيق كود الـ JSON');
+                    }
                   }
                 }}
                 rows={5}

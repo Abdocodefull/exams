@@ -1,133 +1,111 @@
 {
   "questions": [
     {
-      "id": "q-1",
+      "id": "00c65122-7b81-4df3-b2ef-70c602df7df0",
       "question_type": "verbal_analogy",
-      "title": "تناظر لفظي (1)",
-      "content": "سراج المؤمنين : الهدى",
+      "title": "تناظر لفظي (318)",
+      "content": "علاج : شفاء",
       "options": [
-        "أ. سراج البيت : الدابة المطيعة",
-        "ب. سراج النهار : الشمس المضيئة",
-        "ج. السراج الكاشف : شاحب الوجه",
-        "د. السراج الوهاج : النجم الصغير"
+        "فيروس : مرض",
+        "شفاء : دواء",
+        "مرض : شفاء",
+        "ليل : نوم"
       ],
-      "explanation": "سراج المؤمنين هو الهدى المنير لبصيرته، كما أن سراج النهار هو الشمس المضيئة التي تنير الكون.",
+      "explanation": "العلاقة بين الكلمتين في السؤال هي علاقة تلازم وارتباط في النتيجة؛ فالعلاج يؤدي بإذن الله إلى الشفاء.",
       "passage": "",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "ب. سراج النهار : الشمس المضيئة",
-      "created_at": "2026-09-30T14:34:35.696Z"
-    },
-    {
-      "id": "q-2",
-      "question_type": "verbal_analogy",
-      "title": "تناظر لفظي (2)",
-      "content": "طبيعة : نسيم",
-      "options": [
-        "أ- فوح : عطر",
-        "ب- شقق : سماء",
-        "ج- نغم : ايقاع",
-        "د. غسق : غروب"
-      ],
-      "explanation": "الطبيعة يتخللها النسيم اللطيف، والنغم يقوم على الإيقاع المتزن المنضبط.",
-      "passage": "",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "ج- نغم : ايقاع",
-      "created_at": "2026-09-30T14:34:35.696Z"
-    },
-    {
-      "id": "q-3",
-      "question_type": "verbal_analogy",
-      "title": "تناظر لفظي (3)",
-      "content": "رئة : تنفس",
-      "options": [
-        "أ. عقل : تفكير",
-        "ب. يد : كتابة",
-        "ج. قلب : نبض",
-        "د. لسان : تذوق"
-      ],
-      "explanation": "علاقة وظيفة حيوية عضوية أساسية: وظيفة الرئة التنفس، ووظيفة العقل التفكير.",
-      "passage": "",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "أ. عقل : تفكير",
-      "created_at": "2026-09-30T14:34:35.696Z"
-    },
-    {
-      "id": "q-4",
-      "question_type": "sentence_completion",
-      "title": "إكمال الجمل (1)",
-      "content": "حسن الخلق يذيب [...] كما تذيب الشمس [...]",
-      "options": [
-        "أ. العداوة - الجليد",
-        "ب. الصداقة - الشمع",
-        "ج. الحقد - الصخور",
-        "د. المشاكل - الغيوم"
-      ],
-      "explanation": "حسن الخلق يزيل العداوات ويذيبها كما أن حرارة الشمس تذيب الجليد بسهولة.",
-      "passage": "",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "أ. العداوة - الجليد",
-      "created_at": "2026-09-30T14:34:35.696Z"
-    },
-    {
-      "id": "q-5",
-      "question_type": "contextual_error",
-      "title": "الخطأ السياقي (1)",
-      "content": "إن التواضع يورث الشرف، ويكسب المحبة، ويحط من قدر صاحبه.",
-      "options": [
-        "أ. التواضع",
-        "ب. الشرف",
-        "ج. المحبة",
-        "د. يحط"
-      ],
-      "explanation": "الكلمة الخاطئة هي \"يحط\"؛ لأن التواضع يرفع من قدر الإنسان ومكانته ولا يحط منه.",
-      "passage": "",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "د. يحط",
-      "created_at": "2026-09-30T14:34:35.696Z"
-    },
-    {
-      "id": "q-6",
-      "question_type": "reading_comprehension",
-      "title": "استيعاب المقروء: تقنية النانو",
-      "content": "وفقاً للنص، متى بدأ الاهتمام العملي بتطبيقات تقنية النانو؟",
-      "options": [
-        "أ. في مطلع القرن الحادي والعشرين",
-        "ب. في منتصف القرن التاسع عشر",
-        "ج. في العصور القديمة",
-        "د. خلال الثمانينيات من القرن الماضي"
-      ],
-      "explanation": "جاء في النص صراحة أن تطبيقات النانو بدأت تؤتي ثمارها الحقيقية وتستقطب الاستثمار الواسع مع مطلع القرن الحادي والعشرين.",
-      "passage": "تُعد تقنية النانو ثورة علمية جديدة تعتمد على التعامل مع المواد في مقاييس ذرية وجزيئية متناهية الصغر. ورغم أن الأسس النظرية وضعت في العقود المتأخرة من القرن العشرين، إلا أن الاهتمام العملي التطبيقي بها في مجالات الطب والإلكترونيات وصناعة الطاقة انطلق بقوة مع مطلع القرن الحادي والعشرين، مما أحدث نقلة نوعية في كفاءة المنتجات وخفة وزنها.",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "أ. في مطلع القرن الحادي والعشرين",
-      "created_at": "2026-09-30T14:34:35.696Z"
-    },
-    {
-      "id": "q-7",
-      "question_type": "quantitative",
-      "title": "كمي: الحساب الذهني",
-      "content": "إذا كان ثمن ٤ أقلام و ٥ دفاتر ٤٤ ريالاً، وثمن القلم يساوي ثمن دفتر، فكم ثمن الدفتر الواحد؟",
-      "options": [
-        "أ. ٤ ريالات",
-        "ب. ٤.٨ ريال",
-        "ج. ٥ ريالات",
-        "د. ٦ ريالات"
-      ],
-      "explanation": "بما أن ثمن القلم = ثمن الدفتر: ٤ أقلام + ٥ دفاتر = ٩ دفاتر = ٤٤ ريال. إذاً ثمن الدفتر = ٤٤ ÷ ٩ ≈ ٤.٨٨ ريال (تقريباً ٤.٨ ريال).",
-      "passage": "",
-      "course_id": "144ba938-f9cd-4ad1-8f93-bc6ef2045494",
-      "created_by": "a849644b-e41d-40dd-bf00-cc4a0ab1de1f",
-      "correct_answer": "ب. ٤.٨ ريال",
-      "created_at": "2026-09-30T14:34:35.696Z"
+      "course_id": "32559bbd-40d3-466b-aa58-805fd76c9e85",
+      "created_by": "",
+      "correct_answer": "مرض : شفاء",
+      "created_at": "2026-07-21 15:25:55.627194+00"
     }
   ],
   "quizzes": [
+    {
+      "title": "تجربه 2",
+      "description": "تجربه 2",
+      "password": "123",
+      "maxAttempts": 1,
+      "timeLimitMinutes": 45,
+      "showResultsImmediately": false,
+      "resultsReleased": false,
+      "randomizeOrder": false,
+      "questionIds": [
+        "00c65122-7b81-4df3-b2ef-70c602df7df0",
+        "00ec683e-fb7c-4a87-ba40-eae993ca8748",
+        "01055bcd-3ea7-4c9c-8fb6-a2e6eb9de89b",
+        "010dcb8c-b10c-4f95-bb9e-aeac55fa3562",
+        "01364a1c-f75f-48f0-a06a-d19beb644b93",
+        "024356df-bf0a-452e-b6cc-440bb88c7715",
+        "025f1f20-a6f8-487b-90f9-ef21456b24cd",
+        "026970bf-da29-44d3-a91c-c25aa9f10979"
+      ],
+      "id": "quiz-1790784693502-exeq",
+      "createdAt": "2026-09-30T16:11:35.497Z"
+    },
+    {
+      "title": "تجريبي",
+      "description": "تجريبي",
+      "password": "123",
+      "maxAttempts": 1,
+      "timeLimitMinutes": 45,
+      "showResultsImmediately": true,
+      "resultsReleased": true,
+      "randomizeOrder": false,
+      "questionIds": [
+        "233c9242-9d1f-45e7-ac7c-2f8544d2ff5c",
+        "1eb1319f-b146-4739-b599-58b896b3e0c0",
+        "000df42e-9cb1-4286-8ed9-b6b180dfc447",
+        "0c1d5160-36b9-4711-8f26-e5cf7d179d31",
+        "0aa6213f-8bf7-4d13-ae6e-d4d6ca0f7bf8",
+        "2f92d762-8a20-4273-828a-3162a5c6b5b2",
+        "06fac784-5e59-402e-9c67-1c3ed4251cbc",
+        "072d2dc1-d26b-4ed8-8273-de2a686050ea",
+        "08d034b0-0773-4ee4-8440-8b44e516a47e",
+        "093ec21c-6b9d-406b-97ac-b1dd0a0d40c2",
+        "0875ed63-980f-4d63-a6df-6e6d91866169",
+        "q-6",
+        "09faaa60-d9cf-4f6b-bdd7-96417638242b",
+        "1377c9de-2486-483c-b664-9e89bbd4a5d3",
+        "2cc2acd6-374b-4529-85ef-e67b97da1c74",
+        "2eb931c1-a1fc-4167-81e2-3838b4e11a9b",
+        "24a0965f-93fe-4367-99c3-ad5b8a75a199",
+        "01e7f43a-7741-4469-899a-7f566fb226d6",
+        "2e573860-3a2a-4b56-b954-fb9bea4e44b7",
+        "292dbc9e-a151-4090-bc1f-89564ab76a1d",
+        "0742382b-744f-4ba9-99a6-4f6692f264b0",
+        "2220a611-800a-4697-84aa-1437540e641f",
+        "1932e496-5e03-4945-8b35-143df6450374",
+        "059b21a1-3069-4a04-b5a9-7e1624f44b64",
+        "24a2508c-2805-4f90-b9df-eab6a0acb1e3",
+        "155b240a-3b0c-45ee-b9d8-f0d059e72578",
+        "2b740e29-db96-4d84-be6c-fafd8aadc231",
+        "18c61c8b-110f-4c99-9043-8385db727a64",
+        "2a40cc7c-fb18-4665-a4bd-ac3d1a76a148",
+        "12623794-7e08-472d-8aac-49611236510a",
+        "009185a3-bbcf-4b26-ba81-699e6b458f75",
+        "1b1e58f7-8389-4f2b-bb7e-1f9abd5152e5",
+        "242a47cd-643a-4c09-b0d2-fba4ed6679e7",
+        "1a2435a1-e9fa-4c3d-9dde-a701db30385f",
+        "20f9dddf-10f6-4096-9187-bf3903ea9ec3",
+        "0c9af091-6879-449d-a967-6581e908ee95",
+        "0c210268-f7e7-4581-b208-61e58424b7f7",
+        "2396ffe9-f78c-4f01-ae90-8cbeb2415ebf",
+        "0eb233d9-4ba8-4f59-800a-4b933524b168",
+        "2f1c952d-32fe-4a09-952f-2c3948385060",
+        "16c0372c-e3b2-44a0-b698-29fcdf7d2c9e",
+        "276a3013-49da-4975-b347-80a72b34536a",
+        "04396359-ae6c-458c-a1ab-e1dd86ff7a1e",
+        "03247141-6804-4c3e-b3e3-6d70ac359582",
+        "0a6990b5-d550-4ffe-a268-25a378ef431c",
+        "0df2d2ee-5415-4736-a14f-189d62f77464",
+        "182c8f14-3d08-412f-922c-d4097b657f24",
+        "05022d93-7333-4e74-b901-4ec00f9393b4",
+        "30384e12-01e3-44d1-95b9-2cf5017ca2cb",
+        "00b28e1a-cfb0-4b31-95b8-930ff78495aa"
+      ],
+      "id": "quiz-1790784469204-l79q",
+      "createdAt": "2026-09-30T16:07:51.692Z"
+    },
     {
       "id": "quiz-qudrat-demo",
       "title": "اختبار القدرات التجريبي الأول",
@@ -167,6 +145,75 @@
       "createdAt": "2026-09-30T14:34:35.696Z"
     }
   ],
-  "submissions": [],
-  "adminPasswordHash": "admin123"
+  "submissions": [
+    {
+      "id": "sub-1790786138172-5skrt",
+      "quizId": "quiz-qudrat-demo",
+      "studentName": "محمد",
+      "studentIdentifier": "student-ayyn99o8l",
+      "attemptNumber": 1,
+      "answers": {
+        "q-1": "أ. سراج البيت : الدابة المطيعة",
+        "q-2": "أ- فوح : عطر",
+        "q-3": "أ. عقل : تفكير",
+        "q-4": "ب. الصداقة - الشمع",
+        "q-5": "أ. التواضع",
+        "q-6": "أ. في مطلع القرن الحادي والعشرين",
+        "q-7": "أ. ٤ ريالات"
+      },
+      "score": 2,
+      "totalQuestions": 7,
+      "percentage": 29,
+      "durationSeconds": 51,
+      "submittedAt": "2026-09-30T16:35:38.172Z",
+      "releasedToStudent": true
+    },
+    {
+      "id": "sub-1790784737985-hzim2",
+      "quizId": "quiz-1790784693502-exeq",
+      "studentName": "محمد",
+      "studentIdentifier": "student-ayyn99o8l",
+      "attemptNumber": 1,
+      "answers": {},
+      "score": 0,
+      "totalQuestions": 16,
+      "percentage": 0,
+      "durationSeconds": 17,
+      "submittedAt": "2026-09-30T16:12:17.985Z",
+      "releasedToStudent": true
+    },
+    {
+      "id": "sub-1790784615616-smeis",
+      "quizId": "quiz-1790784469204-l79q",
+      "studentName": "محمد",
+      "studentIdentifier": "student-ayyn99o8l",
+      "attemptNumber": 1,
+      "answers": {},
+      "score": 0,
+      "totalQuestions": 50,
+      "percentage": 0,
+      "durationSeconds": 68,
+      "submittedAt": "2026-09-30T16:10:15.616Z",
+      "releasedToStudent": true
+    },
+    {
+      "id": "sub-1790784530177-bg1g7",
+      "quizId": "quiz-verbal-challenge",
+      "studentName": "محمد",
+      "studentIdentifier": "student-ayyn99o8l",
+      "attemptNumber": 1,
+      "answers": {
+        "q-2": "أ- فوح : عطر",
+        "q-1": "أ. سراج البيت : الدابة المطيعة",
+        "q-3": "ب. يد : كتابة"
+      },
+      "score": 0,
+      "totalQuestions": 3,
+      "percentage": 0,
+      "durationSeconds": 27,
+      "submittedAt": "2026-09-30T16:08:50.177Z",
+      "releasedToStudent": false
+    }
+  ],
+  "adminPasswordHash": "Mo24681357*"
 }

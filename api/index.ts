@@ -99,23 +99,71 @@ app.post('/api/questions/batch', (req: Request, res: Response) => {
   const db = readDb();
   const rawItems: any[] = Array.isArray(req.body) ? req.body : req.body.questions || [];
   
-  const formattedQuestions: Question[] = rawItems.map((item, idx) => ({
-    id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
-    question_type: item.question_type || 'verbal_analogy',
-    title: item.title || `سؤال ${db.questions.length + idx + 1}`,
-    content: item.content || '',
-    options: Array.isArray(item.options) ? item.options : [],
-    explanation: item.explanation || '',
-    passage: item.passage || '',
-    course_id: item.course_id || '',
-    created_by: item.created_by || '',
-    correct_answer: item.correct_answer || (Array.isArray(item.options) && item.options[0]) || '',
-    created_at: new Date().toISOString()
-  }));
+  function parseOptionsSafely(rawOptions: any): string[] {
+    if (Array.isArray(rawOptions)) {
+      return rawOptions.map(o => String(o).trim()).filter(Boolean);
+    }
+    if (typeof rawOptions === 'string') {
+      const trimmed = rawOptions.trim();
+      if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+        try {
+          const parsed = JSON.parse(trimmed);
+          if (Array.isArray(parsed)) {
+            return parsed.map(o => String(o).trim()).filter(Boolean);
+          }
+        } catch {}
+      }
+      if (trimmed.includes('\n')) {
+        return trimmed.split('\n').map(o => o.trim()).filter(Boolean);
+      }
+      if (trimmed.includes(',')) {
+        return trimmed.split(',').map(o => o.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+      }
+      if (trimmed) return [trimmed];
+    }
+    return [];
+  }
+
+  const formattedQuestions: Question[] = rawItems.map((item, idx) => {
+    const parsedOptions = parseOptionsSafely(item.options);
+    return {
+      id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
+      question_type: item.question_type || 'verbal_analogy',
+      title: item.title || `سؤال ${db.questions.length + idx + 1}`,
+      content: item.content || '',
+      options: parsedOptions,
+      explanation: item.explanation || '',
+      passage: item.passage || '',
+      course_id: item.course_id || '',
+      created_by: item.created_by || '',
+      correct_answer: item.correct_answer || parsedOptions[0] || '',
+      created_at: item.created_at || new Date().toISOString()
+    };
+  });
 
   db.questions = [...formattedQuestions, ...db.questions];
   writeDb(db);
   res.json({ success: true, count: formattedQuestions.length, added: formattedQuestions });
+});
+
+app.delete('/api/questions/all', (req: Request, res: Response) => {
+  const db = readDb();
+  db.questions = [];
+  writeDb(db);
+  res.json({ success: true, message: 'تم حذف جميع الأسئلة بنجاح' });
+});
+
+app.put('/api/questions/:id', (req: Request, res: Response) => {
+  const { id } = req.params;
+  const db = readDb();
+  const index = db.questions.findIndex(q => q.id === id);
+  if (index === -1) {
+    res.status(404).json({ error: 'السؤال غير موجود' });
+    return;
+  }
+  db.questions[index] = { ...db.questions[index], ...req.body };
+  writeDb(db);
+  res.json(db.questions[index]);
 });
 
 app.delete('/api/questions/:id', (req: Request, res: Response) => {

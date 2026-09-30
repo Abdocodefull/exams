@@ -127,19 +127,47 @@ export const api = {
   },
 
   async uploadQuestionsBatch(batch: any[]): Promise<{ count: number; added: Question[] }> {
-    const formatted: Question[] = batch.map((item, idx) => ({
-      id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
-      question_type: item.question_type || 'verbal_analogy',
-      title: item.title || `سؤال ${idx + 1}`,
-      content: item.content || '',
-      options: Array.isArray(item.options) ? item.options : [],
-      explanation: item.explanation || '',
-      passage: item.passage || '',
-      course_id: item.course_id || '',
-      created_by: item.created_by || '',
-      correct_answer: item.correct_answer || (Array.isArray(item.options) && item.options[0]) || '',
-      created_at: new Date().toISOString()
-    }));
+    function parseOptionsSafely(rawOptions: any): string[] {
+      if (Array.isArray(rawOptions)) {
+        return rawOptions.map(o => String(o).trim()).filter(Boolean);
+      }
+      if (typeof rawOptions === 'string') {
+        const trimmed = rawOptions.trim();
+        if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
+          try {
+            const parsed = JSON.parse(trimmed);
+            if (Array.isArray(parsed)) {
+              return parsed.map(o => String(o).trim()).filter(Boolean);
+            }
+          } catch {}
+        }
+        if (trimmed.includes('\n')) {
+          return trimmed.split('\n').map(o => o.trim()).filter(Boolean);
+        }
+        if (trimmed.includes(',')) {
+          return trimmed.split(',').map(o => o.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+        }
+        if (trimmed) return [trimmed];
+      }
+      return [];
+    }
+
+    const formatted: Question[] = batch.map((item, idx) => {
+      const parsedOptions = parseOptionsSafely(item.options);
+      return {
+        id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
+        question_type: item.question_type || 'verbal_analogy',
+        title: item.title || `سؤال ${idx + 1}`,
+        content: item.content || '',
+        options: parsedOptions,
+        explanation: item.explanation || '',
+        passage: item.passage || '',
+        course_id: item.course_id || '',
+        created_by: item.created_by || '',
+        correct_answer: item.correct_answer || parsedOptions[0] || '',
+        created_at: item.created_at || new Date().toISOString()
+      };
+    });
 
     try {
       const res = await fetch('/api/questions/batch', {
@@ -162,6 +190,31 @@ export const api = {
     return { count: formatted.length, added: formatted };
   },
 
+  async updateQuestion(id: string, updates: Partial<Question>): Promise<Question | null> {
+    try {
+      const res = await fetch(`/api/questions/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(updates)
+      });
+      if (res.ok) {
+        const updated = await res.json();
+        const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+        setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
+        return updated;
+      }
+    } catch {
+      // Fallback
+    }
+    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+    const idx = current.findIndex(q => q.id === id);
+    if (idx === -1) return null;
+    const updated = { ...current[idx], ...updates };
+    current[idx] = updated;
+    setLocal(LS_QUESTIONS, [...current]);
+    return updated;
+  },
+
   async deleteQuestion(id: string): Promise<boolean> {
     try {
       await fetch(`/api/questions/${id}`, { method: 'DELETE' });
@@ -170,6 +223,20 @@ export const api = {
     }
     const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
     setLocal(LS_QUESTIONS, current.filter(q => q.id !== id));
+    return true;
+  },
+
+  async clearAllQuestions(): Promise<boolean> {
+    try {
+      const res = await fetch('/api/questions/all', { method: 'DELETE' });
+      if (res.ok) {
+        setLocal(LS_QUESTIONS, []);
+        return true;
+      }
+    } catch {
+      // Fallback
+    }
+    setLocal(LS_QUESTIONS, []);
     return true;
   },
 
