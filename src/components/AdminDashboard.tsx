@@ -37,8 +37,10 @@ import {
   RotateCcw,
   Edit,
   Pencil,
-  KeyRound
+  KeyRound,
+  Cloud
 } from 'lucide-react';
+import { CloudSyncModal } from './CloudSyncModal';
 
 interface AdminDashboardProps {
   onBackToPortal: () => void;
@@ -106,22 +108,41 @@ function smartParseQuestionsJson(rawText: string): any[] {
     }
   }
 
-  const list = Array.isArray(parsed) ? parsed : (parsed.questions || [parsed]);
-  if (!Array.isArray(list) || list.length === 0) {
+  const rawList = Array.isArray(parsed) ? parsed : (parsed.questions || [parsed]);
+  if (!Array.isArray(rawList) || rawList.length === 0) {
     throw new Error('لم يتم العثور على مصفوفة أسئلة صالحة');
   }
 
-  // 4. Normalize every question so options and fields are 100% clean
-  return list.map((item: any, idx: number) => {
-    const options = parseSmartOptions(item.options);
+  // 4. Flatten any passage bundles: [ { passage, questions: [...] } ]
+  const flattenedList: any[] = [];
+  rawList.forEach((item: any) => {
+    if (item && Array.isArray(item.questions)) {
+      const commonPassage = item.passage || item.text || item.reading_passage || item.content || '';
+      const passageTitle = item.passage_title || item.title || '';
+      item.questions.forEach((subQ: any, qIdx: number) => {
+        flattenedList.push({
+          ...subQ,
+          question_type: subQ.question_type || subQ.type || 'reading_comprehension',
+          title: subQ.title || (passageTitle ? `${passageTitle} (سؤال ${qIdx + 1})` : `استيعاب المقروء (سؤال ${qIdx + 1})`),
+          passage: subQ.passage || commonPassage
+        });
+      });
+    } else if (item) {
+      flattenedList.push(item);
+    }
+  });
+
+  // 5. Normalize every question so options and fields are 100% clean
+  return flattenedList.map((item: any, idx: number) => {
+    const options = parseSmartOptions(item.options || item.choices);
     return {
       id: item.id || `q-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
-      question_type: item.question_type || 'verbal_analogy',
+      question_type: item.question_type || (item.passage ? 'reading_comprehension' : 'verbal_analogy'),
       title: item.title || `سؤال ${idx + 1}`,
       content: item.content || item.question || '',
       options,
-      correct_answer: item.correct_answer || options[0] || '',
-      explanation: item.explanation || '',
+      correct_answer: item.correct_answer || item.answer || options[0] || '',
+      explanation: item.explanation || item.reason || '',
       passage: item.passage || '',
       course_id: item.course_id || '',
       created_by: item.created_by || ''
@@ -192,6 +213,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Change Password Modal State
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
+  const [showCloudSyncModal, setShowCloudSyncModal] = useState(false);
   const [currentPasswordInput, setCurrentPasswordInput] = useState('');
   const [newPasswordInput, setNewPasswordInput] = useState('');
   const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
@@ -818,6 +840,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
         {/* Right Actions */}
         <div className="flex items-center gap-2">
+          {/* Cloud Database Sync Status */}
+          <button
+            onClick={() => setShowCloudSyncModal(true)}
+            className="flex items-center gap-1.5 bg-white/20 hover:bg-white/30 text-white border border-white/30 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shadow-sm"
+            title="الربط السحابي ومزامنة الأجهزة"
+          >
+            <Cloud className="w-3.5 h-3.5 text-amber-300" />
+            <span className="hidden sm:inline">الربط السحابي</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+          </button>
+
           {/* Change Password Button */}
           <button
             onClick={() => {
@@ -1424,12 +1457,53 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 mb-4 leading-relaxed">
-              يدعم الملف الصيغة المعتمدة:
-              <code className="text-blue-900 font-mono text-[11px] block mt-1 bg-blue-50 p-2 rounded-lg border border-blue-100">
-                [{`{"question_type": "...", "title": "...", "content": "...", "options": [...], "correct_answer": "..."}`}]
-              </code>
-            </p>
+            <div className="mb-4 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-700">الصيغ المدعومة للاستيراد:</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const samplePassageJson = JSON.stringify([
+                        {
+                          "passage_title": "قطعة بلوتو والمجموعة الشمسية",
+                          "passage": "في عام 1930 اكتشف الفلكي الأمريكي كلايد تومبو كوكب بلوتو، وظل يُعتبر الكوكب التاسع لنحو 76 عاماً. وفي عام 2006 قرر الاتحاد الفلكي الدولي إعادة تصنيفه ككوكب قزم نظراً لصغر كتلته وعدم قدرته على إخلاء مداره من الأجرام المجاورة...",
+                          "questions": [
+                            {
+                              "content": "في أي عام تم تغيير التصنيف الرسمي لكوكب بلوتو؟",
+                              "options": ["عام 1930", "عام 2006", "عام 1976", "عام 2015"],
+                              "correct_answer": "عام 2006",
+                              "explanation": "ذكر النص أن الاتحاد الفلكي قرر إعادة تصنيفه في عام 2006 ككوكب قزم."
+                            },
+                            {
+                              "content": "السبب المباشر لتصنيف بلوتو ككوكب قزم هو:",
+                              "options": ["صغر كتلته ومداره المشترك", "بعده عن الشمس", "لونه وشكله", "عدم وجود أقمار تتبعه"],
+                              "correct_answer": "صغر كتلته ومداره المشترك",
+                              "explanation": "أوضح النص أن ذلك يرجع لصغر كتلته وعدم قدرته على إخلاء مداره."
+                            }
+                          ]
+                        }
+                      ], null, 2);
+                      setUploadJsonText(samplePassageJson);
+                      try {
+                        const list = smartParseQuestionsJson(samplePassageJson);
+                        setUploadParsedQuestions(list);
+                        setUploadError('');
+                      } catch {}
+                      triggerToast('تم إدراج نموذج أسئلة القطع للتجربة 📋');
+                    }}
+                    className="text-[11px] font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-lg cursor-pointer"
+                  >
+                    📖 تجربة نموذج أسئلة القطع
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 space-y-1">
+                <div>• <strong>صيغة أسئلة القطع (مجموعة أسئلة تابعة لقطعة):</strong> <code>[{`{"passage": "...", "questions": [...]}`}]</code></div>
+                <div>• <strong>صيغة الأسئلة الفردية العادية:</strong> <code>[{`{"content": "...", "options": [...], "correct_answer": "..."}`}]</code></div>
+              </div>
+            </div>
 
             {uploadError && (
               <div className="p-3 mb-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl">
@@ -1894,6 +1968,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           </div>
         </div>
       )}
+
+      {/* Cloud Sync Center Modal */}
+      <CloudSyncModal
+        isOpen={showCloudSyncModal}
+        onClose={() => setShowCloudSyncModal(false)}
+        onSyncCompleted={loadAllData}
+      />
     </div>
   );
 };

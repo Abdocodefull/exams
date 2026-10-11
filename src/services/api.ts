@@ -306,14 +306,32 @@ export const api = {
       return [];
     }
 
-    const newQuestions: Question[] = batch.map((item, index) => {
+    const flattenedItems: any[] = [];
+    batch.forEach(item => {
+      if (item && Array.isArray(item.questions)) {
+        const commonPassage = item.passage || item.text || item.reading_passage || item.content || '';
+        const passageTitle = item.passage_title || item.title || '';
+        item.questions.forEach((subQ: any, qIdx: number) => {
+          flattenedItems.push({
+            ...subQ,
+            question_type: subQ.question_type || subQ.type || 'reading_comprehension',
+            title: subQ.title || (passageTitle ? `${passageTitle} (سؤال ${qIdx + 1})` : `استيعاب المقروء (سؤال ${qIdx + 1})`),
+            passage: subQ.passage || commonPassage
+          });
+        });
+      } else if (item) {
+        flattenedItems.push(item);
+      }
+    });
+
+    const newQuestions: Question[] = flattenedItems.map((item, index) => {
       const opts = parseOptionsSafely(item.options || item.choices || []);
       const defOpts = opts.length > 0 ? opts : ['أ. الخيار 1', 'ب. الخيار 2', 'ج. الخيار 3', 'د. الخيار 4'];
       const rawCorrect = item.correct_answer || item.answer || item.correctAnswer || defOpts[0];
 
       return {
         id: `q-${Date.now()}-${index}-${Math.random().toString(36).substr(2, 4)}`,
-        question_type: item.question_type || item.type || 'verbal_analogy',
+        question_type: item.question_type || item.type || (item.passage ? 'reading_comprehension' : 'verbal_analogy'),
         title: item.title || `سؤال ${index + 1}`,
         content: item.content || item.question || item.stem || '',
         options: defOpts,
@@ -406,10 +424,30 @@ export const api = {
 
       if (!error && quizData) {
         const quiz = mapDbToQuiz(quizData);
-        const allQuestions = await this.getQuestions();
-        const matchingQuestions = quiz.questionIds
-          .map(qId => allQuestions.find(q => q.id === qId))
-          .filter(Boolean) as Question[];
+        let matchingQuestions: Question[] = [];
+
+        // Try direct fetch by IDs first for speed and accuracy
+        if (quiz.questionIds && quiz.questionIds.length > 0) {
+          const { data: qData, error: qErr } = await supabase
+            .from('questions')
+            .select('*')
+            .in('id', quiz.questionIds);
+
+          if (!qErr && qData && qData.length > 0) {
+            const mappedMap = new Map(qData.map(mapDbToQuestion).map(q => [q.id, q]));
+            matchingQuestions = quiz.questionIds
+              .map(qId => mappedMap.get(qId))
+              .filter(Boolean) as Question[];
+          }
+        }
+
+        // Fallback to getQuestions if needed
+        if (matchingQuestions.length === 0 && quiz.questionIds.length > 0) {
+          const allQuestions = await this.getQuestions();
+          matchingQuestions = quiz.questionIds
+            .map(qId => allQuestions.find(q => q.id === qId))
+            .filter(Boolean) as Question[];
+        }
 
         return { quiz, questions: matchingQuestions };
       }
@@ -654,5 +692,61 @@ export const api = {
     const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
     setLocal(LS_SUBMISSIONS, currentSubs.filter(s => s.id !== subId));
     return true;
+  },
+
+  async pushLocalDataToCloud(): Promise<{ questionsCount: number; quizzesCount: number; success: boolean; message: string }> {
+    try {
+      const localQuestions = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+      const localQuizzes = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
+
+      if (localQuestions.length > 0) {
+        const qRows = localQuestions.map(q => ({
+          id: q.id,
+          question_type: q.question_type,
+          title: q.title,
+          content: q.content,
+          options: q.options,
+          correct_answer: q.correct_answer,
+          explanation: q.explanation || '',
+          passage: q.passage || '',
+          created_at: q.created_at || new Date().toISOString()
+        }));
+        const { error: qErr } = await supabase.from('questions').upsert(qRows, { onConflict: 'id' });
+        if (qErr) throw qErr;
+      }
+
+      if (localQuizzes.length > 0) {
+        const quizRows = localQuizzes.map(qz => ({
+          id: qz.id,
+          title: qz.title,
+          description: qz.description || '',
+          password: qz.password || '',
+          max_attempts: qz.maxAttempts,
+          show_results_immediately: qz.showResultsImmediately,
+          results_released: qz.resultsReleased,
+          show_answer_immediately_on_select: qz.showAnswerImmediatelyOnSelect || false,
+          time_limit_minutes: qz.timeLimitMinutes,
+          question_ids: qz.questionIds,
+          randomize_order: qz.randomizeOrder,
+          created_at: qz.createdAt || new Date().toISOString()
+        }));
+        const { error: qzErr } = await supabase.from('quizzes').upsert(quizRows, { onConflict: 'id' });
+        if (qzErr) throw qzErr;
+      }
+
+      return {
+        success: true,
+        questionsCount: localQuestions.length,
+        quizzesCount: localQuizzes.length,
+        message: `تم رفع وتحديث ${localQuizzes.length} اختبار و ${localQuestions.length} سؤال إلى السحابة بنجاح!`
+      };
+    } catch (e: any) {
+      return {
+        success: false,
+        questionsCount: 0,
+        quizzesCount: 0,
+        message: e?.message || 'تعذر الرفع إلى قاعدة البيانات السحابية'
+      };
+    }
   }
 };

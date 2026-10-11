@@ -772,159 +772,319 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </button>
               </div>
 
-              {/* Reading Comprehension Passage */}
-              {currentQ.passage && currentQ.passage.trim() !== '' && (
-                <div className="bg-white rounded-3xl p-5 border-2 border-indigo-100 text-slate-800 shadow-sm">
-                  <div className="flex items-center gap-2 mb-2 text-indigo-700 font-bold text-sm">
-                    <BookOpen className="w-4 h-4" />
-                    <span>النص القرائي:</span>
+              {/* Reading Comprehension Passage & Question Side-by-Side Layout */}
+              {currentQ.passage && currentQ.passage.trim() !== '' ? (
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
+                  {/* Right Column (اليمين): النص القرائي / القطعة */}
+                  <div className="md:col-span-6 bg-white rounded-3xl p-6 sm:p-7 border-2 border-indigo-200 shadow-sm sticky top-20 flex flex-col max-h-[calc(100vh-140px)]">
+                    <div className="flex items-center justify-between gap-2 pb-3.5 mb-3 border-b border-indigo-100 flex-shrink-0">
+                      <div className="flex items-center gap-2 text-indigo-900 font-black text-sm sm:text-base font-['Cairo',sans-serif]">
+                        <BookOpen className="w-5 h-5 text-indigo-600" />
+                        <span>النص القرائي (القطعة)</span>
+                      </div>
+                      <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                        استيعاب المقروء
+                      </span>
+                    </div>
+                    <div className="flex-1 overflow-y-auto pl-1 text-slate-800 text-sm sm:text-base leading-relaxed sm:leading-loose font-medium select-text space-y-3">
+                      {currentQ.passage.split('\n').filter(p => p.trim() !== '').map((para, pIdx) => (
+                        <p key={pIdx} className="leading-relaxed sm:leading-loose">
+                          {para}
+                        </p>
+                      ))}
+                    </div>
                   </div>
-                  <div className="text-sm leading-relaxed max-h-48 overflow-y-auto p-3 bg-indigo-50/50 rounded-2xl border border-indigo-100 text-slate-700">
-                    {currentQ.passage}
-                  </div>
-                </div>
-              )}
 
-              {/* Question Stem */}
-              <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-blue-100 shadow-md">
-                <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-2">
-                  نص السؤال:
-                </span>
-                <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
-                  {currentQ.content}
-                </h2>
-              </div>
+                  {/* Left Column (اليسار): نص السؤال والخيارات والتوضيح */}
+                  <div className="md:col-span-6 space-y-6">
+                    {/* Question Stem */}
+                    <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-blue-100 shadow-md">
+                      <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-2">
+                        نص السؤال:
+                      </span>
+                      <h2 className="text-lg sm:text-xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
+                        {currentQ.content}
+                      </h2>
+                    </div>
 
-              {/* Options List */}
-              <div className="space-y-3 pt-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 block mb-1">
-                    اختر الإجابة الصحيحة:
-                  </span>
-                  {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
-                    <span className="text-xs font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200">
-                      تم التحقق من الإجابة فورياً
-                    </span>
-                  )}
-                </div>
+                    {/* Options List */}
+                    <div className="space-y-3 pt-1">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-slate-500 block mb-1">
+                          اختر الإجابة الصحيحة:
+                        </span>
+                        {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
+                          <span className="text-xs font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200">
+                            تم التحقق من الإجابة فورياً
+                          </span>
+                        )}
+                      </div>
 
-                {currentQ.options.map((rawOption, optIdx) => {
-                  const selectedOption = answers[currentQ.id];
-                  const hasAnswered = Boolean(selectedOption);
-                  const isSelected = selectedOption === rawOption;
-                  const isInstantMode = Boolean(activeQuiz?.showAnswerImmediatelyOnSelect);
-                  
-                  const cleanRawOption = (rawOption || '').trim();
-                  const cleanCorrectAnswer = (currentQ.correct_answer || '').trim();
-                  const isThisOptionCorrect = cleanRawOption === cleanCorrectAnswer || 
-                    cleanOptionText(cleanRawOption) === cleanOptionText(cleanCorrectAnswer);
+                      {currentQ.options.map((rawOption, optIdx) => {
+                        const selectedOption = answers[currentQ.id];
+                        const hasAnswered = Boolean(selectedOption);
+                        const isSelected = selectedOption === rawOption;
+                        const isInstantMode = Boolean(activeQuiz?.showAnswerImmediatelyOnSelect);
+                        
+                        const cleanRawOption = (rawOption || '').trim();
+                        const cleanCorrectAnswer = (currentQ.correct_answer || '').trim();
+                        const isThisOptionCorrect = cleanRawOption === cleanCorrectAnswer || 
+                          cleanOptionText(cleanRawOption) === cleanOptionText(cleanCorrectAnswer);
 
-                  const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                  const letter = optionLetters[optIdx] || `${optIdx + 1}`;
-                  const cleanText = cleanOptionText(rawOption);
+                        const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                        const letter = optionLetters[optIdx] || `${optIdx + 1}`;
+                        const cleanText = cleanOptionText(rawOption);
 
-                  let optionStyle = 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50 text-slate-800';
-                  let letterStyle = 'bg-slate-100 text-slate-700';
-                  let indicatorContent = <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${isSelected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300'}`}>{isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}</div>;
+                        let optionStyle = 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50 text-slate-800';
+                        let letterStyle = 'bg-slate-100 text-slate-700';
+                        let indicatorContent = <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${isSelected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300'}`}>{isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}</div>;
 
-                  if (isInstantMode && hasAnswered) {
-                    if (isSelected) {
-                      if (isThisOptionCorrect) {
-                        // Selected & Correct
-                        optionStyle = 'bg-emerald-50/90 border-emerald-500 text-emerald-950 shadow-md ring-2 ring-emerald-500/20';
-                        letterStyle = 'bg-emerald-600 text-white font-black shadow-sm';
-                        indicatorContent = (
-                          <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-800 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                            <span>إجابة صحيحة! ✓</span>
-                          </div>
+                        if (isInstantMode && hasAnswered) {
+                          if (isSelected) {
+                            if (isThisOptionCorrect) {
+                              // Selected & Correct
+                              optionStyle = 'bg-emerald-50/90 border-emerald-500 text-emerald-950 shadow-md ring-2 ring-emerald-500/20';
+                              letterStyle = 'bg-emerald-600 text-white font-black shadow-sm';
+                              indicatorContent = (
+                                <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-800 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
+                                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                  <span>إجابة صحيحة! ✓</span>
+                                </div>
+                              );
+                            } else {
+                              // Selected & Incorrect
+                              optionStyle = 'bg-rose-50/90 border-rose-500 text-rose-950 shadow-md ring-2 ring-rose-500/20';
+                              letterStyle = 'bg-rose-600 text-white font-black shadow-sm';
+                              indicatorContent = (
+                                <div className="flex items-center gap-1.5 bg-rose-100 text-rose-800 px-3 py-1 rounded-xl text-xs font-black border border-rose-300">
+                                  <XCircle className="w-4 h-4 text-rose-600" />
+                                  <span>إجابة خاطئة ✗</span>
+                                </div>
+                              );
+                            }
+                          } else if (isThisOptionCorrect) {
+                            // Not selected, but this is the actual correct answer!
+                            optionStyle = 'bg-emerald-50/70 border-emerald-400 text-emerald-950 border-dashed';
+                            letterStyle = 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold';
+                            indicatorContent = (
+                              <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-900 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
+                                <Check className="w-4 h-4 text-emerald-600" />
+                                <span>الإجابة النموذجية الصحيحة</span>
+                              </div>
+                            );
+                          } else {
+                            // Other option
+                            optionStyle = 'bg-slate-50/50 border-slate-200 text-slate-400 opacity-60';
+                            letterStyle = 'bg-slate-100 text-slate-400';
+                            indicatorContent = <div className="w-6 h-6 rounded-full border-2 border-slate-200" />;
+                          }
+                        } else {
+                          // Standard mode
+                          if (isSelected) {
+                            optionStyle = 'bg-blue-50/80 border-blue-600 text-blue-950 shadow-md ring-1 ring-blue-600';
+                            letterStyle = 'bg-amber-400 text-slate-950 shadow-sm';
+                          }
+                        }
+
+                        return (
+                          <button
+                            key={optIdx}
+                            onClick={() => handleSelectOption(currentQ.id, rawOption)}
+                            className={`w-full text-right p-3.5 sm:p-4 rounded-2xl border-2 transition-all flex items-center justify-between cursor-pointer ${optionStyle}`}
+                          >
+                            <div className="flex items-center gap-3 sm:gap-4 flex-1">
+                              <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm transition ${letterStyle}`}>
+                                {letter}
+                              </span>
+                              <span className="text-sm sm:text-base font-bold">
+                                {cleanText}
+                              </span>
+                            </div>
+
+                            <div>
+                              {indicatorContent}
+                            </div>
+                          </button>
                         );
-                      } else {
-                        // Selected & Incorrect
-                        optionStyle = 'bg-rose-50/90 border-rose-500 text-rose-950 shadow-md ring-2 ring-rose-500/20';
-                        letterStyle = 'bg-rose-600 text-white font-black shadow-sm';
-                        indicatorContent = (
-                          <div className="flex items-center gap-1.5 bg-rose-100 text-rose-800 px-3 py-1 rounded-xl text-xs font-black border border-rose-300">
-                            <XCircle className="w-4 h-4 text-rose-600" />
-                            <span>إجابة خاطئة ✗</span>
+                      })}
+                    </div>
+
+                    {/* Instant Mode Explanation & Feedback Card */}
+                    {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
+                      <div className="p-4 sm:p-5 rounded-3xl border-2 transition-all animate-in fade-in slide-in-from-top-2 bg-gradient-to-r from-amber-50/90 to-blue-50/90 border-amber-300 shadow-md space-y-2.5">
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-sm flex-shrink-0">
+                              <Sparkles className="w-4 h-4" />
+                            </div>
+                            <div>
+                              <h4 className="font-black text-slate-900 text-sm font-['Cairo',sans-serif]">
+                                {cleanOptionText(answers[currentQ.id]) === cleanOptionText(currentQ.correct_answer)
+                                  ? 'إجابة صحيحة! أحسنت وممتاز 🎉'
+                                  : 'توضيح الإجابة النموذجية 💡'}
+                              </h4>
+                              <span className="text-xs text-slate-600 font-semibold">
+                                الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{cleanOptionText(currentQ.correct_answer)}</strong>
+                              </span>
+                            </div>
                           </div>
-                        );
-                      }
-                    } else if (isThisOptionCorrect) {
-                      // Not selected, but this is the actual correct answer!
-                      optionStyle = 'bg-emerald-50/70 border-emerald-400 text-emerald-950 border-dashed';
-                      letterStyle = 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold';
-                      indicatorContent = (
-                        <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-900 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
-                          <Check className="w-4 h-4 text-emerald-600" />
-                          <span>الإجابة النموذجية الصحيحة</span>
                         </div>
-                      );
-                    } else {
-                      // Other option
-                      optionStyle = 'bg-slate-50/50 border-slate-200 text-slate-400 opacity-60';
-                      letterStyle = 'bg-slate-100 text-slate-400';
-                      indicatorContent = <div className="w-6 h-6 rounded-full border-2 border-slate-200" />;
-                    }
-                  } else {
-                    // Standard mode
-                    if (isSelected) {
-                      optionStyle = 'bg-blue-50/80 border-blue-600 text-blue-950 shadow-md ring-1 ring-blue-600';
-                      letterStyle = 'bg-amber-400 text-slate-950 shadow-sm';
-                    }
-                  }
 
-                  return (
-                    <button
-                      key={optIdx}
-                      onClick={() => handleSelectOption(currentQ.id, rawOption)}
-                      className={`w-full text-right p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between cursor-pointer ${optionStyle}`}
-                    >
-                      <div className="flex items-center gap-3 sm:gap-4 flex-1">
-                        <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm transition ${letterStyle}`}>
-                          {letter}
-                        </span>
-                        <span className="text-base sm:text-lg font-bold">
-                          {cleanText}
-                        </span>
+                        {currentQ.explanation && currentQ.explanation.trim() !== '' && (
+                          <div className="p-3.5 bg-white/95 rounded-2xl border border-amber-200 text-xs sm:text-sm text-slate-800 leading-relaxed font-medium shadow-2xs">
+                            <span className="text-amber-900 font-bold block mb-1">طريقة الحل والتوضيح:</span>
+                            <p>{currentQ.explanation}</p>
+                          </div>
+                        )}
                       </div>
-
-                      <div>
-                        {indicatorContent}
-                      </div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Instant Mode Explanation & Feedback Card */}
-              {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
-                <div className="p-5 sm:p-6 rounded-3xl border-2 transition-all animate-in fade-in slide-in-from-top-2 bg-gradient-to-r from-amber-50/90 to-blue-50/90 border-amber-300 shadow-md space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div className="w-9 h-9 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-sm flex-shrink-0">
-                        <Sparkles className="w-5 h-5" />
-                      </div>
-                      <div>
-                        <h4 className="font-black text-slate-900 text-sm sm:text-base font-['Cairo',sans-serif]">
-                          {cleanOptionText(answers[currentQ.id]) === cleanOptionText(currentQ.correct_answer)
-                            ? 'إجابة صحيحة! أحسنت وممتاز 🎉'
-                            : 'توضيح الإجابة النموذجية 💡'}
-                        </h4>
-                        <span className="text-xs text-slate-600 font-semibold">
-                          الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{cleanOptionText(currentQ.correct_answer)}</strong>
-                        </span>
-                      </div>
-                    </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                /* Standard Single Column Layout for Questions Without Passage */
+                <>
+                  {/* Question Stem */}
+                  <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-blue-100 shadow-md">
+                    <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-2">
+                      نص السؤال:
+                    </span>
+                    <h2 className="text-xl sm:text-2xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
+                      {currentQ.content}
+                    </h2>
                   </div>
 
-                  {currentQ.explanation && currentQ.explanation.trim() !== '' && (
-                    <div className="p-4 bg-white/95 rounded-2xl border border-amber-200 text-xs sm:text-sm text-slate-800 leading-relaxed font-medium shadow-2xs">
-                      <span className="text-amber-900 font-bold block mb-1">طريقة الحل والتوضيح:</span>
-                      <p>{currentQ.explanation}</p>
+                  {/* Options List */}
+                  <div className="space-y-3 pt-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-slate-500 block mb-1">
+                        اختر الإجابة الصحيحة:
+                      </span>
+                      {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
+                        <span className="text-xs font-bold text-amber-800 bg-amber-50 px-2.5 py-0.5 rounded-lg border border-amber-200">
+                          تم التحقق من الإجابة فورياً
+                        </span>
+                      )}
+                    </div>
+
+                    {currentQ.options.map((rawOption, optIdx) => {
+                      const selectedOption = answers[currentQ.id];
+                      const hasAnswered = Boolean(selectedOption);
+                      const isSelected = selectedOption === rawOption;
+                      const isInstantMode = Boolean(activeQuiz?.showAnswerImmediatelyOnSelect);
+                      
+                      const cleanRawOption = (rawOption || '').trim();
+                      const cleanCorrectAnswer = (currentQ.correct_answer || '').trim();
+                      const isThisOptionCorrect = cleanRawOption === cleanCorrectAnswer || 
+                        cleanOptionText(cleanRawOption) === cleanOptionText(cleanCorrectAnswer);
+
+                      const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                      const letter = optionLetters[optIdx] || `${optIdx + 1}`;
+                      const cleanText = cleanOptionText(rawOption);
+
+                      let optionStyle = 'bg-white border-slate-200 hover:border-blue-300 hover:bg-slate-50 text-slate-800';
+                      let letterStyle = 'bg-slate-100 text-slate-700';
+                      let indicatorContent = <div className={`w-6 h-6 rounded-full border-2 flex items-center justify-center transition ${isSelected ? 'border-blue-600 bg-blue-600 text-white' : 'border-slate-300'}`}>{isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}</div>;
+
+                      if (isInstantMode && hasAnswered) {
+                        if (isSelected) {
+                          if (isThisOptionCorrect) {
+                            // Selected & Correct
+                            optionStyle = 'bg-emerald-50/90 border-emerald-500 text-emerald-950 shadow-md ring-2 ring-emerald-500/20';
+                            letterStyle = 'bg-emerald-600 text-white font-black shadow-sm';
+                            indicatorContent = (
+                              <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-800 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                                <span>إجابة صحيحة! ✓</span>
+                              </div>
+                            );
+                          } else {
+                            // Selected & Incorrect
+                            optionStyle = 'bg-rose-50/90 border-rose-500 text-rose-950 shadow-md ring-2 ring-rose-500/20';
+                            letterStyle = 'bg-rose-600 text-white font-black shadow-sm';
+                            indicatorContent = (
+                              <div className="flex items-center gap-1.5 bg-rose-100 text-rose-800 px-3 py-1 rounded-xl text-xs font-black border border-rose-300">
+                                <XCircle className="w-4 h-4 text-rose-600" />
+                                <span>إجابة خاطئة ✗</span>
+                              </div>
+                            );
+                          }
+                        } else if (isThisOptionCorrect) {
+                          // Not selected, but this is the actual correct answer!
+                          optionStyle = 'bg-emerald-50/70 border-emerald-400 text-emerald-950 border-dashed';
+                          letterStyle = 'bg-emerald-100 text-emerald-900 border border-emerald-300 font-bold';
+                          indicatorContent = (
+                            <div className="flex items-center gap-1.5 bg-emerald-100 text-emerald-900 px-3 py-1 rounded-xl text-xs font-black border border-emerald-300">
+                              <Check className="w-4 h-4 text-emerald-600" />
+                              <span>الإجابة النموذجية الصحيحة</span>
+                            </div>
+                          );
+                        } else {
+                          // Other option
+                          optionStyle = 'bg-slate-50/50 border-slate-200 text-slate-400 opacity-60';
+                          letterStyle = 'bg-slate-100 text-slate-400';
+                          indicatorContent = <div className="w-6 h-6 rounded-full border-2 border-slate-200" />;
+                        }
+                      } else {
+                        // Standard mode
+                        if (isSelected) {
+                          optionStyle = 'bg-blue-50/80 border-blue-600 text-blue-950 shadow-md ring-1 ring-blue-600';
+                          letterStyle = 'bg-amber-400 text-slate-950 shadow-sm';
+                        }
+                      }
+
+                      return (
+                        <button
+                          key={optIdx}
+                          onClick={() => handleSelectOption(currentQ.id, rawOption)}
+                          className={`w-full text-right p-4 sm:p-5 rounded-2xl border-2 transition-all flex items-center justify-between cursor-pointer ${optionStyle}`}
+                        >
+                          <div className="flex items-center gap-3 sm:gap-4 flex-1">
+                            <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-sm transition ${letterStyle}`}>
+                              {letter}
+                            </span>
+                            <span className="text-base sm:text-lg font-bold">
+                              {cleanText}
+                            </span>
+                          </div>
+
+                          <div>
+                            {indicatorContent}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Instant Mode Explanation & Feedback Card */}
+                  {activeQuiz?.showAnswerImmediatelyOnSelect && answers[currentQ.id] && (
+                    <div className="p-5 sm:p-6 rounded-3xl border-2 transition-all animate-in fade-in slide-in-from-top-2 bg-gradient-to-r from-amber-50/90 to-blue-50/90 border-amber-300 shadow-md space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <div className="w-9 h-9 rounded-2xl bg-amber-400 text-slate-950 flex items-center justify-center font-black shadow-sm flex-shrink-0">
+                            <Sparkles className="w-5 h-5" />
+                          </div>
+                          <div>
+                            <h4 className="font-black text-slate-900 text-sm sm:text-base font-['Cairo',sans-serif]">
+                              {cleanOptionText(answers[currentQ.id]) === cleanOptionText(currentQ.correct_answer)
+                                ? 'إجابة صحيحة! أحسنت وممتاز 🎉'
+                                : 'توضيح الإجابة النموذجية 💡'}
+                            </h4>
+                            <span className="text-xs text-slate-600 font-semibold">
+                              الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{cleanOptionText(currentQ.correct_answer)}</strong>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      {currentQ.explanation && currentQ.explanation.trim() !== '' && (
+                        <div className="p-4 bg-white/95 rounded-2xl border border-amber-200 text-xs sm:text-sm text-slate-800 leading-relaxed font-medium shadow-2xs">
+                          <span className="text-amber-900 font-bold block mb-1">طريقة الحل والتوضيح:</span>
+                          <p>{currentQ.explanation}</p>
+                        </div>
+                      )}
                     </div>
                   )}
-                </div>
+                </>
               )}
             </div>
 

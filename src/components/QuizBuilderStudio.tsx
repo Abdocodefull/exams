@@ -134,6 +134,27 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
     });
   };
 
+  // Toggle selection of all questions belonging to a specific passage
+  const toggleSelectPassage = (passageText: string) => {
+    if (!passageText || !passageText.trim()) return;
+    const cleanPassage = passageText.trim();
+    const passageQuestions = questions.filter(
+      q => q.passage && q.passage.trim() === cleanPassage
+    );
+    const passageQIds = passageQuestions.map(q => q.id);
+    if (passageQIds.length === 0) return;
+
+    const areAllSelected = passageQIds.every(id => selectedQuestionIds.includes(id));
+
+    if (areAllSelected) {
+      setSelectedQuestionIds(prev => prev.filter(id => !passageQIds.includes(id)));
+      showToast(`تم إلغاء تحديد جميع أسئلة القطعة (${passageQIds.length} أسئلة)`);
+    } else {
+      setSelectedQuestionIds(prev => Array.from(new Set([...prev, ...passageQIds])));
+      showToast(`تمت إضافة جميع أسئلة القطعة للاختبار بنجاح (${passageQIds.length} أسئلة) 📖✅`);
+    }
+  };
+
   const handleSelectAllFiltered = () => {
     const filteredIds = filteredQuestions.map(q => q.id);
     const newSelected = Array.from(new Set([...selectedQuestionIds, ...filteredIds]));
@@ -923,6 +944,48 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                         )}
                       </div>
                     </div>
+
+                    {/* Passage Header & Whole-Passage Selection Button */}
+                    {q.passage && q.passage.trim() !== '' && (() => {
+                      const passageQuestions = questions.filter(item => item.passage && item.passage.trim() === q.passage?.trim());
+                      const allPassageSelected = passageQuestions.every(item => selectedQuestionIds.includes(item.id));
+                      const somePassageSelected = passageQuestions.some(item => selectedQuestionIds.includes(item.id));
+
+                      return (
+                        <div className="mr-8 bg-gradient-to-r from-indigo-50 to-blue-50/70 border border-indigo-200 rounded-xl p-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
+                          <div className="flex items-center gap-2 flex-1 min-w-0">
+                            <BookOpen className="w-4 h-4 text-indigo-600 flex-shrink-0" />
+                            <div className="truncate">
+                              <span className="font-black text-indigo-950 block text-[11px]">
+                                القطعة القرائية ({passageQuestions.length} أسئلة مرتبطة بها)
+                              </span>
+                              <span className="text-[10px] text-slate-500 truncate block">
+                                {q.passage.substring(0, 80)}...
+                              </span>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectPassage(q.passage!)}
+                            className={`px-3 py-1.5 rounded-xl font-bold text-[11px] transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs flex-shrink-0 ${
+                              allPassageSelected
+                                ? 'bg-indigo-600 text-white hover:bg-indigo-700'
+                                : somePassageSelected
+                                ? 'bg-indigo-100 text-indigo-900 border border-indigo-300 hover:bg-indigo-200'
+                                : 'bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300'
+                            }`}
+                          >
+                            <BookOpen className="w-3.5 h-3.5" />
+                            <span>
+                              {allPassageSelected
+                                ? `✓ تم تحديد كامل أسئلة القطعة (${passageQuestions.length})`
+                                : `تحديد جميع أسئلة هذه القطعة (${passageQuestions.length})`}
+                            </span>
+                          </button>
+                        </div>
+                      );
+                    })()}
 
                     {/* Question Content */}
                     <p className="text-sm font-bold text-slate-900 pr-8 leading-relaxed">
