@@ -119,12 +119,15 @@ function smartParseQuestionsJson(rawText: string): any[] {
     if (item && Array.isArray(item.questions)) {
       const commonPassage = item.passage || item.text || item.reading_passage || item.content || '';
       const passageTitle = item.passage_title || item.title || '';
+      const passageCategory = item.passage_category || item.category || item.classification || 'عامة';
       item.questions.forEach((subQ: any, qIdx: number) => {
         flattenedList.push({
           ...subQ,
           question_type: subQ.question_type || subQ.type || 'reading_comprehension',
           title: subQ.title || (passageTitle ? `${passageTitle} (سؤال ${qIdx + 1})` : `استيعاب المقروء (سؤال ${qIdx + 1})`),
-          passage: subQ.passage || commonPassage
+          passage: subQ.passage || commonPassage,
+          passage_title: subQ.passage_title || passageTitle,
+          passage_category: subQ.passage_category || passageCategory || 'عامة'
         });
       });
     } else if (item) {
@@ -144,6 +147,8 @@ function smartParseQuestionsJson(rawText: string): any[] {
       correct_answer: item.correct_answer || item.answer || options[0] || '',
       explanation: item.explanation || item.reason || '',
       passage: item.passage || '',
+      passage_title: item.passage_title || '',
+      passage_category: item.passage_category || '',
       course_id: item.course_id || '',
       created_by: item.created_by || ''
     };
@@ -1467,6 +1472,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                       const samplePassageJson = JSON.stringify([
                         {
                           "passage_title": "قطعة بلوتو والمجموعة الشمسية",
+                          "passage_category": "علمية",
                           "passage": "في عام 1930 اكتشف الفلكي الأمريكي كلايد تومبو كوكب بلوتو، وظل يُعتبر الكوكب التاسع لنحو 76 عاماً. وفي عام 2006 قرر الاتحاد الفلكي الدولي إعادة تصنيفه ككوكب قزم نظراً لصغر كتلته وعدم قدرته على إخلاء مداره من الأجرام المجاورة...",
                           "questions": [
                             {
@@ -1500,7 +1506,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               </div>
 
               <div className="bg-slate-50 p-2.5 rounded-xl border border-slate-200 text-[11px] text-slate-600 space-y-1">
-                <div>• <strong>صيغة أسئلة القطع (مجموعة أسئلة تابعة لقطعة):</strong> <code>[{`{"passage": "...", "questions": [...]}`}]</code></div>
+                <div>• <strong>صيغة أسئلة القطع (مجموعة أسئلة تابعة لقطعة):</strong> <code>[{`{"passage_title": "عنوان القطعة", "passage_category": "علمية", "passage": "نص القطعة...", "questions": [...]}`}]</code></div>
                 <div>• <strong>صيغة الأسئلة الفردية العادية:</strong> <code>[{`{"content": "...", "options": [...], "correct_answer": "..."}`}]</code></div>
               </div>
             </div>

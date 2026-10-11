@@ -14,6 +14,8 @@ export interface Question {
   options: string[];
   explanation?: string;
   passage?: string;
+  passage_title?: string;
+  passage_category?: string;
   course_id?: string;
   created_by?: string;
   correct_answer: string;

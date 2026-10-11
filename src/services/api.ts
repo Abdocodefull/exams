@@ -49,6 +49,8 @@ function mapDbToQuestion(row: any): Question {
     correct_answer: row.correct_answer || '',
     explanation: row.explanation || '',
     passage: row.passage || '',
+    passage_title: row.passage_title || '',
+    passage_category: row.passage_category || '',
     created_at: row.created_at || new Date().toISOString()
   };
 }
@@ -289,6 +291,8 @@ export const api = {
         if (updates.correct_answer !== undefined) dbUpdates.correct_answer = updates.correct_answer;
         if (updates.explanation !== undefined) dbUpdates.explanation = updates.explanation;
         if (updates.passage !== undefined) dbUpdates.passage = updates.passage;
+        if (updates.passage_title !== undefined) dbUpdates.passage_title = updates.passage_title;
+        if (updates.passage_category !== undefined) dbUpdates.passage_category = updates.passage_category;
 
         const { data, error } = await supabase
           .from('questions')

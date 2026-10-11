@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { Question, Quiz } from '../types';
 import { 
   ArrowRight, 
@@ -24,8 +24,38 @@ import {
   Square,
   Eye,
   Sliders,
-  AlertTriangle
+  AlertTriangle,
+  Tag,
+  Folder,
+  Layers,
+  Copy,
+  FileText
 } from 'lucide-react';
+
+export const PASSAGE_CATEGORIES = [
+  { id: 'all', name: 'جميع التصنيفات', icon: '📁', color: 'bg-slate-100 text-slate-800 border-slate-300' },
+  { id: 'scientific', name: 'علمية', icon: '🔬', color: 'bg-emerald-50 text-emerald-800 border-emerald-300' },
+  { id: 'historical', name: 'تاريخية', icon: '📜', color: 'bg-amber-50 text-amber-900 border-amber-300' },
+  { id: 'literary', name: 'أدبية', icon: '📖', color: 'bg-purple-50 text-purple-900 border-purple-300' },
+  { id: 'social', name: 'اجتماعية', icon: '👥', color: 'bg-blue-50 text-blue-900 border-blue-300' },
+  { id: 'intellectual', name: 'فكرية وفلسفية', icon: '💡', color: 'bg-indigo-50 text-indigo-900 border-indigo-300' },
+  { id: 'environmental', name: 'بيئية وجغرافية', icon: '🌿', color: 'bg-teal-50 text-teal-900 border-teal-300' },
+  { id: 'economic', name: 'اقتصادية ومالية', icon: '💰', color: 'bg-yellow-50 text-yellow-900 border-yellow-300' },
+  { id: 'medical', name: 'طبية وصحية', icon: '🏥', color: 'bg-rose-50 text-rose-900 border-rose-300' },
+  { id: 'general', name: 'عامة وثقافية', icon: '🌐', color: 'bg-slate-50 text-slate-800 border-slate-300' }
+];
+
+export interface PassageGroup {
+  id: string;
+  passageKey: string;
+  title: string;
+  category: string;
+  passageText: string;
+  questions: Question[];
+  allSelected: boolean;
+  someSelected: boolean;
+  selectedCount: number;
+}
 
 interface QuizBuilderStudioProps {
   initialQuiz?: Quiz | null;
@@ -84,6 +114,16 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
   const [selectionTab, setSelectionTab] = useState<'all' | 'selected' | 'unselected'>('all');
   const [randomCount, setRandomCount] = useState<number>(5);
 
+  // Passage Categorization & Accordion states
+  const [selectedPassageCategoryFilter, setSelectedPassageCategoryFilter] = useState('all');
+  const [expandedPassageKeys, setExpandedPassageKeys] = useState<string[]>([]);
+  const [editingPassageModal, setEditingPassageModal] = useState<{
+    pg: PassageGroup;
+    title: string;
+    category: string;
+    customCategory: string;
+  } | null>(null);
+
   // Mobile navigation tabs
   const [mobileActiveTab, setMobileActiveTab] = useState<'questions' | 'settings' | 'selected'>('questions');
 
@@ -96,6 +136,8 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
   const [editCorrectAnswer, setEditCorrectAnswer] = useState('');
   const [editExplanation, setEditExplanation] = useState('');
   const [editPassage, setEditPassage] = useState('');
+  const [editPassageTitle, setEditPassageTitle] = useState('');
+  const [editPassageCategory, setEditPassageCategory] = useState('عامة وثقافية');
 
   // Quick Add Question State inside the Studio
   const [showQuickAdd, setShowQuickAdd] = useState(false);
@@ -111,6 +153,8 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
   const [quickCorrectAnswer, setQuickCorrectAnswer] = useState('');
   const [quickExplanation, setQuickExplanation] = useState('');
   const [quickPassage, setQuickPassage] = useState('');
+  const [quickPassageTitle, setQuickPassageTitle] = useState('');
+  const [quickPassageCategory, setQuickPassageCategory] = useState('علمية');
 
   const [saving, setSaving] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
@@ -134,32 +178,235 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
     });
   };
 
-  // Toggle selection of all questions belonging to a specific passage
-  const toggleSelectPassage = (passageText: string) => {
-    if (!passageText || !passageText.trim()) return;
-    const cleanPassage = passageText.trim();
-    const passageQuestions = questions.filter(
-      q => q.passage && q.passage.trim() === cleanPassage
-    );
-    const passageQIds = passageQuestions.map(q => q.id);
-    if (passageQIds.length === 0) return;
+  // Toggle selection of all questions belonging to a specific passage group
+  const handleToggleSelectPassageGroup = (pg: PassageGroup) => {
+    const qIds = pg.questions.map(q => q.id);
+    if (qIds.length === 0) return;
 
-    const areAllSelected = passageQIds.every(id => selectedQuestionIds.includes(id));
-
-    if (areAllSelected) {
-      setSelectedQuestionIds(prev => prev.filter(id => !passageQIds.includes(id)));
-      showToast(`تم إلغاء تحديد جميع أسئلة القطعة (${passageQIds.length} أسئلة)`);
+    if (pg.allSelected) {
+      setSelectedQuestionIds(prev => prev.filter(id => !qIds.includes(id)));
+      showToast(`تم إلغاء تحديد أسئلة قطعة "${pg.title}" (${qIds.length} أسئلة)`);
     } else {
-      setSelectedQuestionIds(prev => Array.from(new Set([...prev, ...passageQIds])));
-      showToast(`تمت إضافة جميع أسئلة القطعة للاختبار بنجاح (${passageQIds.length} أسئلة) 📖✅`);
+      setSelectedQuestionIds(prev => Array.from(new Set([...prev, ...qIds])));
+      showToast(`تمت إضافة جميع أسئلة قطعة "${pg.title}" للاختبار بنجاح (${qIds.length} أسئلة) 📖✅`);
     }
   };
 
+  // Toggle accordion expand/collapse for a passage
+  const toggleExpandPassage = (key: string) => {
+    setExpandedPassageKeys(prev => 
+      prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key]
+    );
+  };
+
+  const expandAllPassages = (keys: string[]) => {
+    setExpandedPassageKeys(keys);
+    showToast('تم توسيع جميع القطع لعرض أسئلتها 📖');
+  };
+
+  const collapseAllPassages = () => {
+    setExpandedPassageKeys([]);
+    showToast('تم طي جميع القطع');
+  };
+
+  // Open modal to edit passage classification and title
+  const handleOpenCategoryModal = (pg: PassageGroup, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    const isStandardCat = PASSAGE_CATEGORIES.some(c => c.name === pg.category);
+    setEditingPassageModal({
+      pg,
+      title: pg.title,
+      category: isStandardCat ? pg.category : 'custom',
+      customCategory: isStandardCat ? '' : pg.category
+    });
+  };
+
+  // Save passage category and title to all its questions
+  const handleSavePassageCategoryAndTitle = async () => {
+    if (!editingPassageModal) return;
+    const finalCategory = editingPassageModal.category === 'custom'
+      ? (editingPassageModal.customCategory.trim() || 'عامة وثقافية')
+      : editingPassageModal.category;
+    const finalTitle = editingPassageModal.title.trim() || editingPassageModal.pg.title;
+
+    for (const q of editingPassageModal.pg.questions) {
+      await onUpdateQuestion(q.id, {
+        passage_title: finalTitle,
+        passage_category: finalCategory
+      });
+    }
+
+    showToast(`تم حفظ تصنيف القطعة (${finalCategory}) وعنوانها بنجاح 🏷️✨`);
+    setEditingPassageModal(null);
+  };
+
+  // Quick add a question into a specific passage
+  const handleAddQuestionToPassage = (pg: PassageGroup, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setQuickType('reading_comprehension');
+    setQuickPassage(pg.passageText);
+    setQuickPassageTitle(pg.title);
+    setQuickPassageCategory(pg.category);
+    setQuickTitle(`${pg.title} (سؤال ${pg.questions.length + 1})`);
+    setQuickContent('');
+    setQuickOptions(['أ. ', 'ب. ', 'ج. ', 'د. ']);
+    setQuickCorrectAnswer('');
+    setQuickExplanation('');
+    setShowQuickAdd(true);
+    if (!expandedPassageKeys.includes(pg.passageKey)) {
+      setExpandedPassageKeys(prev => [...prev, pg.passageKey]);
+    }
+  };
+
+  // 1. Group questions with reading comprehension / passage into PassageGroup[]
+  const passageGroups: PassageGroup[] = useMemo(() => {
+    const map = new Map<string, { title: string; category: string; passageText: string; questions: Question[] }>();
+
+    questions.forEach(q => {
+      const pText = (q.passage || '').trim();
+      const isComprehension = q.question_type === 'reading_comprehension' || pText.length > 0;
+      if (!isComprehension) return;
+
+      const key = pText || q.passage_title || q.title || `passage-${q.id}`;
+
+      if (!map.has(key)) {
+        let derivedTitle = q.passage_title || '';
+        if (!derivedTitle) {
+          derivedTitle = q.title.replace(/\s*\(سؤال\s*\d+\)/, '').replace(/\s*-\s*سؤال\s*\d+/, '').trim();
+          if (!derivedTitle || derivedTitle.startsWith('سؤال')) {
+            derivedTitle = pText ? (pText.split('\n')[0].substring(0, 45) + (pText.length > 45 ? '...' : '')) : 'قطعة استيعاب المقروء';
+          }
+        }
+        const derivedCategory = q.passage_category || 'عامة وثقافية';
+        map.set(key, {
+          title: derivedTitle,
+          category: derivedCategory,
+          passageText: pText,
+          questions: [q]
+        });
+      } else {
+        const item = map.get(key)!;
+        item.questions.push(q);
+        if (!item.title && q.passage_title) item.title = q.passage_title;
+        if ((item.category === 'عامة' || item.category === 'عامة وثقافية') && q.passage_category) {
+          item.category = q.passage_category;
+        }
+      }
+    });
+
+    return Array.from(map.entries()).map(([key, item], idx) => {
+      const qIds = item.questions.map(q => q.id);
+      const selectedCount = qIds.filter(id => selectedQuestionIds.includes(id)).length;
+      return {
+        id: `pg-${idx}`,
+        passageKey: key,
+        title: item.title,
+        category: item.category,
+        passageText: item.passageText,
+        questions: item.questions,
+        allSelected: qIds.length > 0 && selectedCount === qIds.length,
+        someSelected: selectedCount > 0 && selectedCount < qIds.length,
+        selectedCount
+      };
+    });
+  }, [questions, selectedQuestionIds]);
+
+  // 2. Non-passage questions (verbal analogy, sentence completion, contextual error, quantitative, etc.)
+  const nonPassageQuestions = useMemo(() => {
+    return questions.filter(q => {
+      const isComprehension = q.question_type === 'reading_comprehension' || (q.passage && q.passage.trim().length > 0);
+      return !isComprehension;
+    });
+  }, [questions]);
+
+  // 3. Filtered Passage Groups
+  const filteredPassageGroups = useMemo(() => {
+    if (selectedTypeFilter !== 'all' && selectedTypeFilter !== 'reading_comprehension') {
+      return [];
+    }
+
+    return passageGroups.filter(pg => {
+      if (selectedPassageCategoryFilter !== 'all') {
+        const matchCat = pg.category === selectedPassageCategoryFilter ||
+          (selectedPassageCategoryFilter === 'عامة وثقافية' && pg.category === 'عامة') ||
+          pg.category.includes(selectedPassageCategoryFilter);
+        if (!matchCat) return false;
+      }
+
+      if (selectionTab === 'selected' && pg.selectedCount === 0) return false;
+      if (selectionTab === 'unselected' && pg.allSelected) return false;
+
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase();
+        const matchesTitle = pg.title.toLowerCase().includes(query);
+        const matchesCat = pg.category.toLowerCase().includes(query);
+        const matchesText = pg.passageText.toLowerCase().includes(query);
+        const matchesAnyQ = pg.questions.some(q => 
+          (q.title || '').toLowerCase().includes(query) ||
+          (q.content || '').toLowerCase().includes(query) ||
+          (q.options || []).some(opt => opt.toLowerCase().includes(query)) ||
+          (q.explanation || '').toLowerCase().includes(query)
+        );
+        if (!matchesTitle && !matchesCat && !matchesText && !matchesAnyQ) return false;
+      }
+
+      return true;
+    });
+  }, [passageGroups, selectedTypeFilter, selectedPassageCategoryFilter, selectionTab, searchQuery]);
+
+  // 4. Filtered Non-Passage Questions
+  const filteredNonPassageQuestions = useMemo(() => {
+    if (selectedTypeFilter === 'reading_comprehension') {
+      return [];
+    }
+
+    return nonPassageQuestions.filter(q => {
+      if (selectedTypeFilter !== 'all' && q.question_type !== selectedTypeFilter) {
+        return false;
+      }
+
+      if (selectionTab === 'selected' && !selectedQuestionIds.includes(q.id)) return false;
+      if (selectionTab === 'unselected' && selectedQuestionIds.includes(q.id)) return false;
+
+      if (searchQuery.trim()) {
+        const query = searchQuery.toLowerCase();
+        const matchesTitle = (q.title || '').toLowerCase().includes(query);
+        const matchesContent = (q.content || '').toLowerCase().includes(query);
+        const matchesOptions = (q.options || []).some(opt => opt.toLowerCase().includes(query));
+        if (!matchesTitle && !matchesContent && !matchesOptions) return false;
+      }
+
+      return true;
+    });
+  }, [nonPassageQuestions, selectedTypeFilter, selectionTab, searchQuery, selectedQuestionIds]);
+
+  // Total visible questions across both
+  const totalFilteredQuestionsCount = useMemo(() => {
+    const passageQs = filteredPassageGroups.reduce((acc, pg) => acc + pg.questions.length, 0);
+    return passageQs + filteredNonPassageQuestions.length;
+  }, [filteredPassageGroups, filteredNonPassageQuestions]);
+
+  // Available categories with real counts of passages
+  const availableCategoriesWithCounts = useMemo(() => {
+    return PASSAGE_CATEGORIES.map(cat => {
+      if (cat.id === 'all') {
+        return { ...cat, count: passageGroups.length };
+      }
+      const count = passageGroups.filter(pg => 
+        pg.category === cat.name || 
+        (cat.name === 'عامة وثقافية' && pg.category === 'عامة') ||
+        pg.category.includes(cat.name)
+      ).length;
+      return { ...cat, count };
+    });
+  }, [passageGroups]);
+
   const handleSelectAllFiltered = () => {
-    const filteredIds = filteredQuestions.map(q => q.id);
-    const newSelected = Array.from(new Set([...selectedQuestionIds, ...filteredIds]));
-    setSelectedQuestionIds(newSelected);
-    showToast(`تمت إضافة ${filteredIds.length} سؤال للاختبار بنجاح ✅`);
+    const pQIds = filteredPassageGroups.flatMap(pg => pg.questions.map(q => q.id));
+    const nonPQIds = filteredNonPassageQuestions.map(q => q.id);
+    const allFilteredIds = Array.from(new Set([...pQIds, ...nonPQIds]));
+    setSelectedQuestionIds(prev => Array.from(new Set([...prev, ...allFilteredIds])));
+    showToast(`تمت إضافة ${allFilteredIds.length} سؤال للاختبار بنجاح ✅`);
   };
 
   const handleDeselectAll = () => {
@@ -196,6 +443,8 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
     setEditCorrectAnswer(q.correct_answer || (q.options && q.options[0]) || '');
     setEditExplanation(q.explanation || '');
     setEditPassage(q.passage || '');
+    setEditPassageTitle(q.passage_title || '');
+    setEditPassageCategory(q.passage_category || 'عامة وثقافية');
   };
 
   const handleCancelInlineEdit = () => {
@@ -221,7 +470,9 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
       options: cleanOpts,
       correct_answer: correctAns,
       explanation: editExplanation.trim(),
-      passage: editPassage.trim()
+      passage: editPassage.trim(),
+      passage_title: editPassageTitle.trim(),
+      passage_category: editPassageCategory.trim()
     });
 
     if (updated) {
@@ -254,7 +505,9 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
       options: cleanOpts,
       correct_answer: correctAns,
       explanation: quickExplanation.trim(),
-      passage: quickPassage.trim()
+      passage: quickPassage.trim(),
+      passage_title: quickPassageTitle.trim(),
+      passage_category: quickPassageCategory.trim() || 'علمية'
     });
 
     if (created) {
@@ -265,6 +518,8 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
       setQuickContent('');
       setQuickExplanation('');
       setQuickPassage('');
+      setQuickPassageTitle('');
+      setQuickPassageCategory('علمية');
       setQuickOptions(['أ. ', 'ب. ', 'ج. ', 'د. ']);
       setQuickCorrectAnswer('');
       showToast('تمت إضافة السؤال الجديد وتحديده للاختبار 🎉');
@@ -311,23 +566,6 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
     }
   };
 
-  // Filtered Questions list
-  const filteredQuestions = questions.filter(q => {
-    const matchesSearch = (q.title || '').toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          (q.content || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          (q.options || []).some(opt => opt.toLowerCase().includes(searchQuery.toLowerCase()));
-    const matchesType = selectedTypeFilter === 'all' || q.question_type === selectedTypeFilter;
-    
-    let matchesSelection = true;
-    if (selectionTab === 'selected') {
-      matchesSelection = selectedQuestionIds.includes(q.id);
-    } else if (selectionTab === 'unselected') {
-      matchesSelection = !selectedQuestionIds.includes(q.id);
-    }
-
-    return matchesSearch && matchesType && matchesSelection;
-  });
-
   const selectedQuestionsList = selectedQuestionIds
     .map(id => questions.find(q => q.id === id))
     .filter(Boolean) as Question[];
@@ -371,6 +609,135 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                 className="flex-1 py-2.5 bg-rose-600 hover:bg-rose-700 text-white font-black rounded-xl text-xs cursor-pointer shadow-md font-['Cairo',sans-serif]"
               >
                 تأكيد الحذف
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Passage Categorization & Title Modal */}
+      {editingPassageModal && (
+        <div className="fixed inset-0 z-[10002] bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-3xl p-6 max-w-lg w-full shadow-2xl border-2 border-indigo-100 text-right space-y-4 animate-in zoom-in-95">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+                  <Tag className="w-5 h-5" />
+                </div>
+                <div>
+                  <h4 className="font-black text-slate-900 text-sm sm:text-base font-['Cairo',sans-serif]">
+                    تصنيف وتسمية القطعة القرائية
+                  </h4>
+                  <p className="text-[11px] text-slate-500">
+                    تحديد التصنيف الموضوعي وعنوان القطعة لسهولة تنظيم الاختبارات
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingPassageModal(null)}
+                className="text-slate-400 hover:text-slate-700 font-bold text-sm cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Passage Title Input */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800">
+                عنوان القطعة:
+              </label>
+              <input
+                type="text"
+                value={editingPassageModal.title}
+                onChange={e => setEditingPassageModal({ ...editingPassageModal, title: e.target.value })}
+                placeholder="مثال: قطعة بلوتو والمجموعة الشمسية"
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-600"
+              />
+            </div>
+
+            {/* Classification Selection */}
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-800">
+                اختر تصنيف القطعة:
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {PASSAGE_CATEGORIES.filter(c => c.id !== 'all').map(cat => {
+                  const isSelected = editingPassageModal.category === cat.name;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => setEditingPassageModal({
+                        ...editingPassageModal,
+                        category: cat.name,
+                        customCategory: ''
+                      })}
+                      className={`p-2.5 rounded-xl border text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+                        isSelected
+                          ? 'bg-indigo-600 text-white border-indigo-700 shadow-sm'
+                          : 'bg-slate-50 hover:bg-slate-100 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      <span className="text-base">{cat.icon}</span>
+                      <span>{cat.name}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Custom Category Input */}
+              <div className="pt-2">
+                <button
+                  type="button"
+                  onClick={() => setEditingPassageModal({ ...editingPassageModal, category: 'custom' })}
+                  className={`text-[11px] font-bold px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                    editingPassageModal.category === 'custom'
+                      ? 'bg-indigo-100 text-indigo-900 border-indigo-300'
+                      : 'bg-white text-slate-600 border-slate-200'
+                  }`}
+                >
+                  + تصنيف مخصص آخر...
+                </button>
+                {editingPassageModal.category === 'custom' && (
+                  <input
+                    type="text"
+                    value={editingPassageModal.customCategory}
+                    onChange={e => setEditingPassageModal({ ...editingPassageModal, customCategory: e.target.value })}
+                    placeholder="اكتب اسم التصنيف الجديد هنا..."
+                    className="mt-1.5 w-full px-3 py-2 bg-white border border-indigo-300 rounded-xl text-xs font-bold text-slate-900"
+                    autoFocus
+                  />
+                )}
+              </div>
+            </div>
+
+            {/* Passage text snippet preview */}
+            <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 text-[11px] text-slate-600 space-y-1">
+              <span className="font-bold text-slate-800 block">معاينة نص القطعة:</span>
+              <p className="line-clamp-2 text-slate-500">
+                {editingPassageModal.pg.passageText}
+              </p>
+              <span className="text-[10px] text-indigo-600 block pt-1 font-bold">
+                ✓ سيتم تطبيق هذا التصنيف والعنوان تلقائياً على جميع أسئلة هذه القطعة ({editingPassageModal.pg.questions.length} أسئلة).
+              </span>
+            </div>
+
+            {/* Action Buttons */}
+            <div className="flex gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setEditingPassageModal(null)}
+                className="flex-1 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold rounded-xl text-xs cursor-pointer"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePassageCategoryAndTitle}
+                className="flex-1 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-black rounded-xl text-xs cursor-pointer shadow-md font-['Cairo',sans-serif]"
+              >
+                حفظ التصنيف والعنوان 💾
               </button>
             </div>
           </div>
@@ -487,7 +854,7 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                   <option value="verbal_analogy">تناظر لفظي</option>
                   <option value="sentence_completion">إكمال الجمل</option>
                   <option value="contextual_error">الخطأ السياقي</option>
-                  <option value="reading_comprehension">استيعاب المقروء</option>
+                  <option value="reading_comprehension">قطع استيعاب المقروء 📖 ({passageGroups.length} قطعة)</option>
                   <option value="quantitative">كمي وحساب</option>
                   <option value="general">عام</option>
                 </select>
@@ -504,6 +871,41 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
               </div>
             </div>
 
+            {/* Passage Category Filter Pills */}
+            {(selectedTypeFilter === 'reading_comprehension' || (selectedTypeFilter === 'all' && passageGroups.length > 0)) && (
+              <div className="pt-2 border-t border-slate-200/80">
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                  <span className="text-[11px] font-black text-slate-700 whitespace-nowrap flex items-center gap-1">
+                    <Tag className="w-3.5 h-3.5 text-indigo-600" />
+                    تصنيف القطع:
+                  </span>
+                  {availableCategoriesWithCounts.map(cat => {
+                    const isSelected = selectedPassageCategoryFilter === (cat.id === 'all' ? 'all' : cat.name);
+                    return (
+                      <button
+                        key={cat.id}
+                        type="button"
+                        onClick={() => setSelectedPassageCategoryFilter(cat.id === 'all' ? 'all' : cat.name)}
+                        className={`px-2.5 py-1 rounded-xl text-xs font-bold transition whitespace-nowrap flex items-center gap-1.5 cursor-pointer ${
+                          isSelected
+                            ? 'bg-indigo-600 text-white shadow-sm ring-2 ring-indigo-200 font-black'
+                            : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+                        }`}
+                      >
+                        <span>{cat.icon}</span>
+                        <span>{cat.name}</span>
+                        <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
+                          isSelected ? 'bg-white/30 text-white' : 'bg-slate-100 text-slate-600'
+                        }`}>
+                          {cat.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Sub-Filters: All vs Selected vs Unselected */}
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-200/60">
               <div className="flex items-center gap-1 bg-slate-200/80 p-1 rounded-xl text-xs">
@@ -514,7 +916,7 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                     selectionTab === 'all' ? 'bg-white text-blue-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  الكل ({questions.length})
+                  الكل ({totalFilteredQuestionsCount})
                 </button>
                 <button
                   type="button"
@@ -543,7 +945,7 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                   onClick={handleSelectAllFiltered}
                   className="text-xs text-blue-700 hover:text-blue-900 font-bold underline cursor-pointer"
                 >
-                  تحديد نتائج البحث ({filteredQuestions.length})
+                  تحديد المعروض ({totalFilteredQuestionsCount})
                 </button>
                 <span className="text-slate-300">|</span>
                 <button
@@ -601,7 +1003,7 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <input
                   type="text"
-                  placeholder="عنوان السؤال (مثال: تناظر لفظي 1)"
+                  placeholder="عنوان السؤال (مثال: سؤال استيعاب 1)"
                   value={quickTitle}
                   onChange={e => setQuickTitle(e.target.value)}
                   className="px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs font-bold text-slate-900"
@@ -614,20 +1016,55 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                   <option value="verbal_analogy">تناظر لفظي</option>
                   <option value="sentence_completion">إكمال الجمل</option>
                   <option value="contextual_error">الخطأ السياقي</option>
-                  <option value="reading_comprehension">استيعاب المقروء</option>
+                  <option value="reading_comprehension">استيعاب المقروء (قطعة وأسئلة)</option>
                   <option value="quantitative">كمي وحساب</option>
                   <option value="general">عام</option>
                 </select>
               </div>
 
               {quickType === 'reading_comprehension' && (
-                <textarea
-                  placeholder="نص القطعة القرائية..."
-                  value={quickPassage}
-                  onChange={e => setQuickPassage(e.target.value)}
-                  rows={2}
-                  className="w-full px-3 py-2 bg-white border border-amber-200 rounded-xl text-xs text-slate-900"
-                />
+                <div className="space-y-2 p-3 bg-white/90 border border-amber-300 rounded-2xl">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                        عنوان القطعة (مثال: قطعة بلوتو والمجموعة الشمسية):
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="عنوان القطعة..."
+                        value={quickPassageTitle}
+                        onChange={e => setQuickPassageTitle(e.target.value)}
+                        className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-xl text-xs font-bold text-slate-900"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                        تصنيف القطعة:
+                      </label>
+                      <select
+                        value={quickPassageCategory}
+                        onChange={e => setQuickPassageCategory(e.target.value)}
+                        className="w-full px-3 py-1.5 bg-white border border-amber-300 rounded-xl text-xs font-bold text-slate-800"
+                      >
+                        {PASSAGE_CATEGORIES.filter(c => c.id !== 'all').map(c => (
+                          <option key={c.id} value={c.name}>{c.icon} {c.name}</option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-amber-950 mb-1">
+                      نص القطعة القرائية الكامل:
+                    </label>
+                    <textarea
+                      placeholder="الصق أو اكتب نص القطعة القرائية هنا..."
+                      value={quickPassage}
+                      onChange={e => setQuickPassage(e.target.value)}
+                      rows={3}
+                      className="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs text-slate-900"
+                    />
+                  </div>
+                </div>
               )}
 
               <textarea
@@ -709,12 +1146,12 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
           )}
 
           {/* Question List Area */}
-          <div className="flex-1 overflow-y-auto p-4 space-y-3">
-            {filteredQuestions.length === 0 ? (
+          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+            {filteredPassageGroups.length === 0 && filteredNonPassageQuestions.length === 0 ? (
               <div className="text-center py-16 text-slate-400">
                 <HelpCircle className="w-12 h-12 mx-auto mb-3 opacity-40" />
-                <h3 className="text-sm font-bold text-slate-700">لا توجد أسئلة مطابقة للبحث أو التصفية</h3>
-                <p className="text-xs text-slate-400 mt-1">جرّب تغيير كلمات البحث أو أضف سؤالاً جديداً الآن</p>
+                <h3 className="text-sm font-bold text-slate-700">لا توجد أسئلة أو قطع مطابقة للبحث أو التصفية</h3>
+                <p className="text-xs text-slate-400 mt-1">جرّب تغيير كلمات البحث أو تصنيف القطع أو أضف سؤالاً جديداً الآن</p>
                 <button
                   type="button"
                   onClick={() => setShowQuickAdd(true)}
@@ -724,314 +1161,772 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                 </button>
               </div>
             ) : (
-              filteredQuestions.map((q, idx) => {
-                const isSelected = selectedQuestionIds.includes(q.id);
-                const isEditing = editingQId === q.id;
-
-                if (isEditing) {
-                  return (
-                    <div 
-                      key={q.id}
-                      className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-5 space-y-3.5 shadow-lg animate-in fade-in"
-                    >
-                      <div className="flex items-center justify-between border-b border-amber-200 pb-2.5">
-                        <span className="text-xs font-black text-amber-900 flex items-center gap-1.5">
-                          <Pencil className="w-4 h-4 text-amber-700" />
-                          تعديل السؤال المباشر أثناء الإضافة
-                        </span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => handleSaveInlineEdit(q.id, true)}
-                            className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-sm cursor-pointer"
-                          >
-                            حفظ وتحديد للاختبار
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleSaveInlineEdit(q.id, false)}
-                            className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs shadow-sm cursor-pointer"
-                          >
-                            حفظ فقط
-                          </button>
-                          <button
-                            type="button"
-                            onClick={handleCancelInlineEdit}
-                            className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs border border-slate-300 cursor-pointer"
-                          >
-                            إلغاء
-                          </button>
-                        </div>
+              <>
+                {/* 1. COMPREHENSION PASSAGES SECTION (القطع المصنفة وأسئلتها) */}
+                {filteredPassageGroups.length > 0 && (
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between flex-wrap gap-2 pb-1 border-b border-indigo-100">
+                      <div className="flex items-center gap-2">
+                        <BookOpen className="w-4 h-4 text-indigo-600" />
+                        <h3 className="text-xs font-black text-indigo-950 font-['Cairo',sans-serif]">
+                          قطع استيعاب المقروء ({filteredPassageGroups.length} قطعة - {filteredPassageGroups.reduce((acc, p) => acc + p.questions.length, 0)} سؤال)
+                        </h3>
                       </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">عنوان السؤال:</label>
-                          <input
-                            type="text"
-                            value={editTitle}
-                            onChange={e => setEditTitle(e.target.value)}
-                            placeholder="عنوان السؤال"
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
-                          />
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">نوع / تصنيف السؤال:</label>
-                          <select
-                            value={editType}
-                            onChange={e => setEditType(e.target.value)}
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
-                          >
-                            <option value="verbal_analogy">تناظر لفظي</option>
-                            <option value="sentence_completion">إكمال الجمل</option>
-                            <option value="contextual_error">الخطأ السياقي</option>
-                            <option value="reading_comprehension">استيعاب المقروء</option>
-                            <option value="quantitative">كمي وحساب</option>
-                            <option value="general">عام</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {editType === 'reading_comprehension' && (
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">النص القرائي (القطعة):</label>
-                          <textarea
-                            value={editPassage}
-                            onChange={e => setEditPassage(e.target.value)}
-                            rows={2}
-                            placeholder="نص القطعة..."
-                            className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs"
-                          />
-                        </div>
-                      )}
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                          نص السؤال (رأس المسألة أو الكلمتين) <span className="text-rose-500">*</span>:
-                        </label>
-                        <textarea
-                          value={editContent}
-                          onChange={e => setEditContent(e.target.value)}
-                          rows={2}
-                          required
-                          className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
-                        />
-                      </div>
-
-                      {/* Options with 1-click correct answer assignment */}
-                      <div className="space-y-1.5">
-                        <label className="block text-[11px] font-bold text-slate-700">
-                          الخيارات (انقر على الزر لتحديد الإجابة الصحيحة):
-                        </label>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {editOptions.map((opt, optIdx) => {
-                            const letters = ['أ. ', 'ب. ', 'ج. ', 'د. ', 'هـ. '];
-                            const isCorrect = (editCorrectAnswer || '').trim() === (opt || '').trim();
-
-                            return (
-                              <div key={optIdx} className="flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => setEditCorrectAnswer(opt)}
-                                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
-                                    isCorrect
-                                      ? 'bg-emerald-500 text-white border-emerald-600 shadow-sm'
-                                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
-                                  }`}
-                                  title="تعيين كإجابة صحيحة"
-                                >
-                                  {isCorrect ? '✓ صحيحة' : 'تعيين صحيحة'}
-                                </button>
-                                <input
-                                  type="text"
-                                  value={opt}
-                                  onChange={e => {
-                                    const next = [...editOptions];
-                                    next[optIdx] = e.target.value;
-                                    setEditOptions(next);
-                                    if (isCorrect) setEditCorrectAnswer(e.target.value);
-                                  }}
-                                  placeholder={`الخيار ${letters[optIdx] || optIdx + 1}`}
-                                  className={`flex-1 px-3 py-1.5 bg-white border rounded-xl text-xs font-bold ${
-                                    isCorrect ? 'border-emerald-500 bg-emerald-50/50 text-emerald-950' : 'border-slate-300'
-                                  }`}
-                                />
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-[11px] font-bold text-slate-700 mb-1">الشرح والتوضيح للطالب:</label>
-                        <input
-                          type="text"
-                          value={editExplanation}
-                          onChange={e => setEditExplanation(e.target.value)}
-                          placeholder="الشرح والتوضيح بعد الحل..."
-                          className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800"
-                        />
-                      </div>
-                    </div>
-                  );
-                }
-
-                return (
-                  <div
-                    key={q.id}
-                    className={`border-2 rounded-2xl p-4 transition space-y-2.5 ${
-                      isSelected
-                        ? 'bg-blue-50/70 border-blue-500 shadow-sm'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        {/* Select Toggle Button */}
-                        <button
-                          type="button"
-                          onClick={() => toggleSelectQuestion(q.id)}
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center transition cursor-pointer border ${
-                            isSelected
-                              ? 'bg-blue-600 text-white border-blue-700'
-                              : 'bg-white text-slate-300 border-slate-300 hover:border-blue-400'
-                          }`}
-                          title={isSelected ? 'إلغاء التحديد من هذا الاختبار' : 'تحديد وإضافة لهذا الاختبار'}
-                        >
-                          {isSelected && <Check className="w-4 h-4 stroke-[3]" />}
-                        </button>
-
-                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                          {q.question_type === 'verbal_analogy' ? 'تناظر لفظي' :
-                           q.question_type === 'sentence_completion' ? 'إكمال الجمل' :
-                           q.question_type === 'contextual_error' ? 'الخطأ السياقي' :
-                           q.question_type === 'reading_comprehension' ? 'استيعاب المقروء' :
-                           q.question_type === 'quantitative' ? 'كمي' : q.question_type}
-                        </span>
-
-                        <h4 className="font-bold text-xs text-slate-900">{q.title}</h4>
-
-                        {isSelected && (
-                          <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">
-                            ✓ مضاف للاختبار
-                          </span>
-                        )}
-                      </div>
-
-                      {/* Action buttons on question */}
                       <div className="flex items-center gap-1.5">
-                        {/* Inline Edit Button */}
                         <button
                           type="button"
-                          onClick={() => handleStartInlineEdit(q)}
-                          className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
-                          title="تعديل هذا السؤال مباشرة"
+                          onClick={() => expandAllPassages(filteredPassageGroups.map(p => p.passageKey))}
+                          className="px-2.5 py-1 bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200 rounded-lg text-[11px] font-bold cursor-pointer transition flex items-center gap-1"
                         >
-                          <Pencil className="w-3.5 h-3.5 text-blue-600" />
-                          <span>تعديل</span>
+                          <ChevronDown className="w-3 h-3" />
+                          <span>توسيع جميع القطع</span>
                         </button>
-
-                        {/* Delete Question from Bank */}
-                        {onDeleteQuestion && (
-                          <button
-                            type="button"
-                            onClick={() => setConfirmDeleteQId(q.id)}
-                            className="p-1 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-lg text-xs transition cursor-pointer"
-                            title="حذف السؤال من بنك الأسئلة"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={collapseAllPassages}
+                          className="px-2.5 py-1 bg-white hover:bg-slate-100 text-slate-600 border border-slate-200 rounded-lg text-[11px] font-bold cursor-pointer transition flex items-center gap-1"
+                        >
+                          <ChevronUp className="w-3 h-3" />
+                          <span>طي القطع</span>
+                        </button>
                       </div>
                     </div>
 
-                    {/* Passage Header & Whole-Passage Selection Button */}
-                    {q.passage && q.passage.trim() !== '' && (() => {
-                      const passageQuestions = questions.filter(item => item.passage && item.passage.trim() === q.passage?.trim());
-                      const allPassageSelected = passageQuestions.every(item => selectedQuestionIds.includes(item.id));
-                      const somePassageSelected = passageQuestions.some(item => selectedQuestionIds.includes(item.id));
-
-                      return (
-                        <div className="mr-8 bg-gradient-to-r from-indigo-50 to-blue-50/70 border border-indigo-200 rounded-xl p-2.5 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 shadow-2xs">
-                          <div className="flex items-center gap-2 flex-1 min-w-0">
-                            <BookOpen className="w-4 h-4 text-indigo-600 flex-shrink-0" />
-                            <div className="truncate">
-                              <span className="font-black text-indigo-950 block text-[11px]">
-                                القطعة القرائية ({passageQuestions.length} أسئلة مرتبطة بها)
-                              </span>
-                              <span className="text-[10px] text-slate-500 truncate block">
-                                {q.passage.substring(0, 80)}...
-                              </span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => toggleSelectPassage(q.passage!)}
-                            className={`px-3 py-1.5 rounded-xl font-bold text-[11px] transition cursor-pointer flex items-center justify-center gap-1.5 shadow-2xs flex-shrink-0 ${
-                              allPassageSelected
-                                ? 'bg-indigo-600 text-white hover:bg-indigo-700'
-                                : somePassageSelected
-                                ? 'bg-indigo-100 text-indigo-900 border border-indigo-300 hover:bg-indigo-200'
-                                : 'bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-300'
-                            }`}
-                          >
-                            <BookOpen className="w-3.5 h-3.5" />
-                            <span>
-                              {allPassageSelected
-                                ? `✓ تم تحديد كامل أسئلة القطعة (${passageQuestions.length})`
-                                : `تحديد جميع أسئلة هذه القطعة (${passageQuestions.length})`}
-                            </span>
-                          </button>
-                        </div>
-                      );
-                    })()}
-
-                    {/* Question Content */}
-                    <p className="text-sm font-bold text-slate-900 pr-8 leading-relaxed">
-                      {q.content}
-                    </p>
-
-                    {/* Options list */}
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-8">
-                      {q.options.map((opt, optI) => {
-                        const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
-                        const cleanText = cleanOptionText(opt);
-                        const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                        const letter = letters[optI] || `${optI + 1}`;
+                    {/* Passage Cards Accordion */}
+                    <div className="space-y-3">
+                      {filteredPassageGroups.map(pg => {
+                        const isExpanded = expandedPassageKeys.includes(pg.passageKey);
+                        const categoryInfo = PASSAGE_CATEGORIES.find(c => c.name === pg.category) || {
+                          id: 'custom',
+                          name: pg.category,
+                          icon: '🏷️',
+                          color: 'bg-indigo-50 text-indigo-800 border-indigo-300'
+                        };
 
                         return (
                           <div
-                            key={optI}
-                            className={`p-2 rounded-xl text-xs font-bold border flex items-center justify-between ${
-                              isCorrect
-                                ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-                                : 'bg-slate-50/70 border-slate-200 text-slate-700'
+                            key={pg.id}
+                            className={`rounded-2xl border-2 transition overflow-hidden shadow-sm ${
+                              pg.allSelected
+                                ? 'border-emerald-400 bg-emerald-50/20'
+                                : pg.someSelected
+                                ? 'border-amber-400 bg-amber-50/20'
+                                : 'border-indigo-200 bg-white hover:border-indigo-300'
                             }`}
                           >
-                            <div className="flex items-center gap-1.5">
-                              <span className="text-slate-400 font-bold">{letter}.</span>
-                              <span>{cleanText}</span>
+                            {/* Passage Header Bar */}
+                            <div
+                              onClick={() => toggleExpandPassage(pg.passageKey)}
+                              className="p-3.5 sm:p-4 bg-gradient-to-r from-slate-50 via-indigo-50/40 to-slate-50 border-b border-indigo-100 flex flex-col md:flex-row md:items-center justify-between gap-3 cursor-pointer select-none"
+                            >
+                              <div className="flex items-start sm:items-center gap-2.5 flex-1 min-w-0">
+                                <div className={`w-7 h-7 rounded-xl flex items-center justify-center transition flex-shrink-0 ${
+                                  isExpanded ? 'bg-indigo-600 text-white rotate-180' : 'bg-indigo-100 text-indigo-700'
+                                }`}>
+                                  <ChevronDown className="w-4 h-4 transition-transform" />
+                                </div>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap mb-1">
+                                    {/* Category Badge & Edit Button */}
+                                    <span className={`text-[11px] font-black px-2.5 py-0.5 rounded-lg border flex items-center gap-1 shadow-2xs ${categoryInfo.color}`}>
+                                      <span>{categoryInfo.icon}</span>
+                                      <span>{pg.category}</span>
+                                    </span>
+
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleOpenCategoryModal(pg, e)}
+                                      className="text-[10px] font-bold text-indigo-700 hover:text-indigo-900 bg-white hover:bg-indigo-100/70 border border-indigo-300 px-2 py-0.5 rounded-md transition flex items-center gap-1 cursor-pointer"
+                                      title="تعديل تصنيف القطعة أو عنوانها"
+                                    >
+                                      <Tag className="w-3 h-3 text-indigo-600" />
+                                      <span>تصنيف القطعة</span>
+                                    </button>
+
+                                    {/* Question Count Badge */}
+                                    <span className="text-[11px] font-bold bg-slate-200/80 text-slate-800 px-2 py-0.5 rounded-md">
+                                      {pg.questions.length} أسئلة مرتبطة
+                                    </span>
+
+                                    {/* Selection State Badge */}
+                                    {pg.allSelected ? (
+                                      <span className="text-[10px] font-black bg-emerald-100 text-emerald-900 px-2 py-0.5 rounded-md border border-emerald-300">
+                                        ✓ محددة بالكامل ({pg.selectedCount}/{pg.questions.length})
+                                      </span>
+                                    ) : pg.someSelected ? (
+                                      <span className="text-[10px] font-black bg-amber-100 text-amber-900 px-2 py-0.5 rounded-md border border-amber-300">
+                                        محدد {pg.selectedCount} من {pg.questions.length} أسئلة
+                                      </span>
+                                    ) : (
+                                      <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2 py-0.5 rounded-md">
+                                        غير مضافة للاختبار
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {/* Passage Title */}
+                                  <h4 className="text-sm font-black text-slate-900 truncate font-['Cairo',sans-serif]">
+                                    {pg.title}
+                                  </h4>
+                                </div>
+                              </div>
+
+                              {/* Action Buttons for this passage */}
+                              <div className="flex items-center gap-2 flex-shrink-0 mr-9 md:mr-0">
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleToggleSelectPassageGroup(pg);
+                                  }}
+                                  className={`px-3.5 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1.5 shadow-sm ${
+                                    pg.allSelected
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                      : pg.someSelected
+                                      ? 'bg-amber-500 hover:bg-amber-600 text-white'
+                                      : 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                  }`}
+                                >
+                                  <Check className="w-3.5 h-3.5 stroke-[3]" />
+                                  <span>
+                                    {pg.allSelected
+                                      ? `✓ محددة بالكامل (${pg.questions.length})`
+                                      : `تحديد كل أسئلة القطعة (${pg.questions.length})`}
+                                  </span>
+                                </button>
+                              </div>
                             </div>
-                            {isCorrect && (
-                              <span className="text-emerald-700 text-[11px] font-black bg-emerald-100 px-1.5 py-0.5 rounded">
-                                ✓ الإجابة النموذجية
-                              </span>
+
+                            {/* Snippet preview when collapsed */}
+                            {!isExpanded && (
+                              <div 
+                                onClick={() => toggleExpandPassage(pg.passageKey)}
+                                className="px-4 py-2.5 bg-slate-50/60 hover:bg-indigo-50/40 text-xs text-slate-600 cursor-pointer flex items-center justify-between gap-3 border-t border-slate-100 transition"
+                              >
+                                <p className="truncate flex-1 text-slate-500 text-[11px]">
+                                  {pg.passageText ? `${pg.passageText.substring(0, 120)}...` : 'انقر لعرض أسئلة القطعة'}
+                                </p>
+                                <span className="text-[11px] font-black text-indigo-700 hover:text-indigo-900 whitespace-nowrap flex items-center gap-1">
+                                  <span>عرض الأسئلة ({pg.questions.length})</span>
+                                  <ChevronDown className="w-3.5 h-3.5" />
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Expanded Body: Full Reader + Questions List */}
+                            {isExpanded && (
+                              <div className="p-4 space-y-4 bg-white border-t border-indigo-100 animate-in fade-in duration-150">
+                                {/* Full Passage Reader Box */}
+                                <div className="bg-amber-50/50 border border-amber-200/90 rounded-2xl p-4 space-y-2.5">
+                                  <div className="flex items-center justify-between border-b border-amber-200/70 pb-2 flex-wrap gap-2">
+                                    <div className="flex items-center gap-2">
+                                      <BookOpen className="w-4 h-4 text-amber-800" />
+                                      <span className="text-xs font-black text-amber-950 font-['Cairo',sans-serif]">
+                                        النص القرائي الكامل للقطعة:
+                                      </span>
+                                      <span className="text-[11px] text-amber-800 font-bold bg-amber-100 px-2 py-0.5 rounded-md">
+                                        {pg.passageText.split(/\s+/).filter(Boolean).length} كلمة
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          navigator.clipboard.writeText(pg.passageText);
+                                          showToast('تم نسخ نص القطعة إلى الحافظة بنجاح 📋');
+                                        }}
+                                        className="text-[11px] font-bold text-amber-900 hover:text-amber-950 bg-white border border-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                                      >
+                                        <Copy className="w-3 h-3 text-amber-700" />
+                                        <span>نسخ النص</span>
+                                      </button>
+                                      <button
+                                        type="button"
+                                        onClick={(e) => handleOpenCategoryModal(pg, e)}
+                                        className="text-[11px] font-bold text-amber-900 hover:text-amber-950 bg-white border border-amber-300 px-2.5 py-1 rounded-lg flex items-center gap-1 transition cursor-pointer"
+                                      >
+                                        <Tag className="w-3 h-3 text-amber-700" />
+                                        <span>تعديل التصنيف والعنوان</span>
+                                      </button>
+                                    </div>
+                                  </div>
+                                  <p className="text-xs sm:text-sm text-slate-800 leading-relaxed sm:leading-loose whitespace-pre-line font-medium pr-1">
+                                    {pg.passageText}
+                                  </p>
+                                </div>
+
+                                {/* Questions of this Passage */}
+                                <div className="space-y-3 pt-1">
+                                  <div className="flex items-center justify-between flex-wrap gap-2">
+                                    <h5 className="text-xs font-black text-indigo-950 flex items-center gap-1.5">
+                                      <Layers className="w-3.5 h-3.5 text-indigo-600" />
+                                      <span>أسئلة هذه القطعة ({pg.questions.length} أسئلة):</span>
+                                    </h5>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => handleAddQuestionToPassage(pg, e)}
+                                      className="text-xs font-bold text-indigo-700 hover:text-indigo-900 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 px-3 py-1 rounded-xl transition flex items-center gap-1 cursor-pointer"
+                                    >
+                                      <Plus className="w-3.5 h-3.5" />
+                                      <span>+ إضافة سؤال جديد لهذه القطعة</span>
+                                    </button>
+                                  </div>
+
+                                  <div className="space-y-2.5">
+                                    {pg.questions.map((q, qIdx) => {
+                                      const isSelected = selectedQuestionIds.includes(q.id);
+                                      const isEditing = editingQId === q.id;
+
+                                      if (isEditing) {
+                                        return (
+                                          <div 
+                                            key={q.id}
+                                            className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-lg animate-in fade-in"
+                                          >
+                                            <div className="flex items-center justify-between border-b border-amber-200 pb-2.5">
+                                              <span className="text-xs font-black text-amber-900 flex items-center gap-1.5">
+                                                <Pencil className="w-4 h-4 text-amber-700" />
+                                                تعديل السؤال المباشر أثناء الإضافة
+                                              </span>
+                                              <div className="flex items-center gap-1.5">
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleSaveInlineEdit(q.id, true)}
+                                                  className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-sm cursor-pointer"
+                                                >
+                                                  حفظ وتحديد للاختبار
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={() => handleSaveInlineEdit(q.id, false)}
+                                                  className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs shadow-sm cursor-pointer"
+                                                >
+                                                  حفظ فقط
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  onClick={handleCancelInlineEdit}
+                                                  className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs border border-slate-300 cursor-pointer"
+                                                >
+                                                  إلغاء
+                                                </button>
+                                              </div>
+                                            </div>
+
+                                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                              <div>
+                                                <label className="block text-[11px] font-bold text-slate-700 mb-1">عنوان السؤال:</label>
+                                                <input
+                                                  type="text"
+                                                  value={editTitle}
+                                                  onChange={e => setEditTitle(e.target.value)}
+                                                  placeholder="عنوان السؤال"
+                                                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
+                                                />
+                                              </div>
+                                              <div>
+                                                <label className="block text-[11px] font-bold text-slate-700 mb-1">نوع / تصنيف السؤال:</label>
+                                                <select
+                                                  value={editType}
+                                                  onChange={e => setEditType(e.target.value)}
+                                                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+                                                >
+                                                  <option value="verbal_analogy">تناظر لفظي</option>
+                                                  <option value="sentence_completion">إكمال الجمل</option>
+                                                  <option value="contextual_error">الخطأ السياقي</option>
+                                                  <option value="reading_comprehension">استيعاب المقروء</option>
+                                                  <option value="quantitative">كمي وحساب</option>
+                                                  <option value="general">عام</option>
+                                                </select>
+                                              </div>
+                                            </div>
+
+                                            {editType === 'reading_comprehension' && (
+                                              <div className="space-y-2 p-3 bg-white/90 rounded-xl border border-amber-300">
+                                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                  <div>
+                                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">عنوان القطعة:</label>
+                                                    <input
+                                                      type="text"
+                                                      value={editPassageTitle}
+                                                      onChange={e => setEditPassageTitle(e.target.value)}
+                                                      placeholder="عنوان القطعة..."
+                                                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
+                                                    />
+                                                  </div>
+                                                  <div>
+                                                    <label className="block text-[11px] font-bold text-slate-700 mb-1">تصنيف القطعة:</label>
+                                                    <select
+                                                      value={editPassageCategory}
+                                                      onChange={e => setEditPassageCategory(e.target.value)}
+                                                      className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+                                                    >
+                                                      {PASSAGE_CATEGORIES.filter(c => c.id !== 'all').map(c => (
+                                                        <option key={c.id} value={c.name}>{c.icon} {c.name}</option>
+                                                      ))}
+                                                    </select>
+                                                  </div>
+                                                </div>
+                                                <div>
+                                                  <label className="block text-[11px] font-bold text-slate-700 mb-1">النص القرائي (القطعة):</label>
+                                                  <textarea
+                                                    value={editPassage}
+                                                    onChange={e => setEditPassage(e.target.value)}
+                                                    rows={2}
+                                                    placeholder="نص القطعة..."
+                                                    className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs"
+                                                  />
+                                                </div>
+                                              </div>
+                                            )}
+
+                                            <div>
+                                              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                                نص السؤال <span className="text-rose-500">*</span>:
+                                              </label>
+                                              <textarea
+                                                value={editContent}
+                                                onChange={e => setEditContent(e.target.value)}
+                                                rows={2}
+                                                required
+                                                className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
+                                              />
+                                            </div>
+
+                                            <div className="space-y-1.5">
+                                              <label className="block text-[11px] font-bold text-slate-700">
+                                                الخيارات (انقر على الزر لتحديد الإجابة الصحيحة):
+                                              </label>
+                                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                                {editOptions.map((opt, optIdx) => {
+                                                  const letters = ['أ. ', 'ب. ', 'ج. ', 'د. ', 'هـ. '];
+                                                  const isCorrect = (editCorrectAnswer || '').trim() === (opt || '').trim();
+
+                                                  return (
+                                                    <div key={optIdx} className="flex items-center gap-1.5">
+                                                      <button
+                                                        type="button"
+                                                        onClick={() => setEditCorrectAnswer(opt)}
+                                                        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                                          isCorrect
+                                                            ? 'bg-emerald-500 text-white border-emerald-600 shadow-sm'
+                                                            : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                                                        }`}
+                                                        title="تعيين كإجابة صحيحة"
+                                                      >
+                                                        {isCorrect ? '✓ صحيحة' : 'تعيين صحيحة'}
+                                                      </button>
+                                                      <input
+                                                        type="text"
+                                                        value={opt}
+                                                        onChange={e => {
+                                                          const next = [...editOptions];
+                                                          next[optIdx] = e.target.value;
+                                                          setEditOptions(next);
+                                                          if (isCorrect) setEditCorrectAnswer(e.target.value);
+                                                        }}
+                                                        placeholder={`الخيار ${letters[optIdx] || optIdx + 1}`}
+                                                        className={`flex-1 px-3 py-1.5 bg-white border rounded-xl text-xs font-bold ${
+                                                          isCorrect ? 'border-emerald-500 bg-emerald-50/50 text-emerald-950' : 'border-slate-300'
+                                                        }`}
+                                                      />
+                                                    </div>
+                                                  );
+                                                })}
+                                              </div>
+                                            </div>
+
+                                            <div>
+                                              <label className="block text-[11px] font-bold text-slate-700 mb-1">الشرح والتوضيح للطالب:</label>
+                                              <input
+                                                type="text"
+                                                value={editExplanation}
+                                                onChange={e => setEditExplanation(e.target.value)}
+                                                placeholder="الشرح والتوضيح بعد الحل..."
+                                                className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800"
+                                              />
+                                            </div>
+                                          </div>
+                                        );
+                                      }
+
+                                      return (
+                                        <div
+                                          key={q.id}
+                                          className={`border-2 rounded-2xl p-3.5 transition space-y-2.5 ${
+                                            isSelected
+                                              ? 'bg-blue-50/70 border-blue-500 shadow-sm'
+                                              : 'bg-white border-indigo-100 hover:border-indigo-300'
+                                          }`}
+                                        >
+                                          <div className="flex items-start justify-between gap-3">
+                                            <div className="flex items-center gap-2 flex-wrap">
+                                              <button
+                                                type="button"
+                                                onClick={() => toggleSelectQuestion(q.id)}
+                                                className={`w-6 h-6 rounded-lg flex items-center justify-center transition cursor-pointer border ${
+                                                  isSelected
+                                                    ? 'bg-blue-600 text-white border-blue-700'
+                                                    : 'bg-white text-slate-300 border-slate-300 hover:border-blue-400'
+                                                }`}
+                                                title={isSelected ? 'إلغاء التحديد من هذا الاختبار' : 'تحديد وإضافة لهذا الاختبار'}
+                                              >
+                                                {isSelected && <Check className="w-4 h-4 stroke-[3]" />}
+                                              </button>
+
+                                              <span className="text-[11px] font-black px-2 py-0.5 rounded-md bg-indigo-100 text-indigo-900 border border-indigo-200">
+                                                سؤال {qIdx + 1} من {pg.questions.length}
+                                              </span>
+
+                                              <h4 className="font-bold text-xs text-slate-900">{q.title}</h4>
+
+                                              {isSelected && (
+                                                <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">
+                                                  ✓ مضاف للاختبار
+                                                </span>
+                                              )}
+                                            </div>
+
+                                            <div className="flex items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() => handleStartInlineEdit(q)}
+                                                className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
+                                                title="تعديل هذا السؤال"
+                                              >
+                                                <Pencil className="w-3.5 h-3.5 text-blue-600" />
+                                                <span>تعديل</span>
+                                              </button>
+
+                                              {onDeleteQuestion && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => setConfirmDeleteQId(q.id)}
+                                                  className="p-1 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-lg text-xs transition cursor-pointer"
+                                                  title="حذف السؤال من بنك الأسئلة"
+                                                >
+                                                  <Trash2 className="w-3.5 h-3.5" />
+                                                </button>
+                                              )}
+                                            </div>
+                                          </div>
+
+                                          <p className="text-sm font-bold text-slate-900 pr-8 leading-relaxed">
+                                            {q.content}
+                                          </p>
+
+                                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-8">
+                                            {q.options.map((opt, optI) => {
+                                              const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
+                                              const cleanText = cleanOptionText(opt);
+                                              const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                                              const letter = letters[optI] || `${optI + 1}`;
+
+                                              return (
+                                                <div
+                                                  key={optI}
+                                                  className={`p-2 rounded-xl text-xs font-bold border flex items-center justify-between ${
+                                                    isCorrect
+                                                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                                                      : 'bg-slate-50/70 border-slate-200 text-slate-700'
+                                                  }`}
+                                                >
+                                                  <div className="flex items-center gap-1.5">
+                                                    <span className="text-slate-400 font-bold">{letter}.</span>
+                                                    <span>{cleanText}</span>
+                                                  </div>
+                                                  {isCorrect && (
+                                                    <span className="text-emerald-700 text-[11px] font-black bg-emerald-100 px-1.5 py-0.5 rounded">
+                                                      ✓ الإجابة النموذجية
+                                                    </span>
+                                                  )}
+                                                </div>
+                                              );
+                                            })}
+                                          </div>
+
+                                          {q.explanation && (
+                                            <div className="pr-8 text-[11px] text-amber-900 bg-amber-50/80 p-2 rounded-xl border border-amber-200">
+                                              <span className="font-bold">الشرح: </span>
+                                              {q.explanation}
+                                            </div>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              </div>
                             )}
                           </div>
                         );
                       })}
                     </div>
+                  </div>
+                )}
 
-                    {q.explanation && (
-                      <div className="pr-8 text-[11px] text-amber-900 bg-amber-50/80 p-2 rounded-xl border border-amber-200">
-                        <span className="font-bold">الشرح: </span>
-                        {q.explanation}
+                {/* 2. NON-PASSAGE QUESTIONS SECTION (الأسئلة الفردية) */}
+                {filteredNonPassageQuestions.length > 0 && (
+                  <div className="space-y-3 pt-2">
+                    {filteredPassageGroups.length > 0 && (
+                      <div className="flex items-center gap-2 pb-1 border-b border-slate-200">
+                        <FileText className="w-4 h-4 text-slate-500" />
+                        <h3 className="text-xs font-black text-slate-800 font-['Cairo',sans-serif]">
+                          الأسئلة الفردية (التناظر اللفظي، إكمال الجمل، الخطأ السياقي، الكمي) ({filteredNonPassageQuestions.length} سؤال)
+                        </h3>
                       </div>
                     )}
+                    <div className="space-y-2.5">
+                      {filteredNonPassageQuestions.map((q, idx) => {
+                        const isSelected = selectedQuestionIds.includes(q.id);
+                        const isEditing = editingQId === q.id;
+
+                        if (isEditing) {
+                          return (
+                            <div 
+                              key={q.id}
+                              className="bg-amber-50 border-2 border-amber-400 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-lg animate-in fade-in"
+                            >
+                              <div className="flex items-center justify-between border-b border-amber-200 pb-2.5">
+                                <span className="text-xs font-black text-amber-900 flex items-center gap-1.5">
+                                  <Pencil className="w-4 h-4 text-amber-700" />
+                                  تعديل السؤال المباشر أثناء الإضافة
+                                </span>
+                                <div className="flex items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveInlineEdit(q.id, true)}
+                                    className="px-3.5 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs shadow-sm cursor-pointer"
+                                  >
+                                    حفظ وتحديد للاختبار
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSaveInlineEdit(q.id, false)}
+                                    className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs shadow-sm cursor-pointer"
+                                  >
+                                    حفظ فقط
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={handleCancelInlineEdit}
+                                    className="px-2.5 py-1.5 bg-white hover:bg-slate-100 text-slate-700 font-bold rounded-xl text-xs border border-slate-300 cursor-pointer"
+                                  >
+                                    إلغاء
+                                  </button>
+                                </div>
+                              </div>
+
+                              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                                <div>
+                                  <label className="block text-[11px] font-bold text-slate-700 mb-1">عنوان السؤال:</label>
+                                  <input
+                                    type="text"
+                                    value={editTitle}
+                                    onChange={e => setEditTitle(e.target.value)}
+                                    placeholder="عنوان السؤال"
+                                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-bold text-slate-700 mb-1">نوع / تصنيف السؤال:</label>
+                                  <select
+                                    value={editType}
+                                    onChange={e => setEditType(e.target.value)}
+                                    className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-800"
+                                  >
+                                    <option value="verbal_analogy">تناظر لفظي</option>
+                                    <option value="sentence_completion">إكمال الجمل</option>
+                                    <option value="contextual_error">الخطأ السياقي</option>
+                                    <option value="reading_comprehension">استيعاب المقروء</option>
+                                    <option value="quantitative">كمي وحساب</option>
+                                    <option value="general">عام</option>
+                                  </select>
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                                  نص السؤال <span className="text-rose-500">*</span>:
+                                </label>
+                                <textarea
+                                  value={editContent}
+                                  onChange={e => setEditContent(e.target.value)}
+                                  rows={2}
+                                  required
+                                  className="w-full px-3 py-2 bg-white border border-slate-300 rounded-xl text-xs font-bold text-slate-900"
+                                />
+                              </div>
+
+                              <div className="space-y-1.5">
+                                <label className="block text-[11px] font-bold text-slate-700">
+                                  الخيارات (انقر على الزر لتحديد الإجابة الصحيحة):
+                                </label>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                                  {editOptions.map((opt, optIdx) => {
+                                    const letters = ['أ. ', 'ب. ', 'ج. ', 'د. ', 'هـ. '];
+                                    const isCorrect = (editCorrectAnswer || '').trim() === (opt || '').trim();
+
+                                    return (
+                                      <div key={optIdx} className="flex items-center gap-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => setEditCorrectAnswer(opt)}
+                                          className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition cursor-pointer whitespace-nowrap ${
+                                            isCorrect
+                                              ? 'bg-emerald-500 text-white border-emerald-600 shadow-sm'
+                                              : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-100'
+                                          }`}
+                                          title="تعيين كإجابة صحيحة"
+                                        >
+                                          {isCorrect ? '✓ صحيحة' : 'تعيين صحيحة'}
+                                        </button>
+                                        <input
+                                          type="text"
+                                          value={opt}
+                                          onChange={e => {
+                                            const next = [...editOptions];
+                                            next[optIdx] = e.target.value;
+                                            setEditOptions(next);
+                                            if (isCorrect) setEditCorrectAnswer(e.target.value);
+                                          }}
+                                          placeholder={`الخيار ${letters[optIdx] || optIdx + 1}`}
+                                          className={`flex-1 px-3 py-1.5 bg-white border rounded-xl text-xs font-bold ${
+                                            isCorrect ? 'border-emerald-500 bg-emerald-50/50 text-emerald-950' : 'border-slate-300'
+                                          }`}
+                                        />
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+
+                              <div>
+                                <label className="block text-[11px] font-bold text-slate-700 mb-1">الشرح والتوضيح للطالب:</label>
+                                <input
+                                  type="text"
+                                  value={editExplanation}
+                                  onChange={e => setEditExplanation(e.target.value)}
+                                  placeholder="الشرح والتوضيح بعد الحل..."
+                                  className="w-full px-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs text-slate-800"
+                                />
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div
+                            key={q.id}
+                            className={`border-2 rounded-2xl p-4 transition space-y-2.5 ${
+                              isSelected
+                                ? 'bg-blue-50/70 border-blue-500 shadow-sm'
+                                : 'bg-white border-slate-200 hover:border-slate-300'
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSelectQuestion(q.id)}
+                                  className={`w-6 h-6 rounded-lg flex items-center justify-center transition cursor-pointer border ${
+                                    isSelected
+                                      ? 'bg-blue-600 text-white border-blue-700'
+                                      : 'bg-white text-slate-300 border-slate-300 hover:border-blue-400'
+                                  }`}
+                                  title={isSelected ? 'إلغاء التحديد من هذا الاختبار' : 'تحديد وإضافة لهذا الاختبار'}
+                                >
+                                  {isSelected && <Check className="w-4 h-4 stroke-[3]" />}
+                                </button>
+
+                                <span className="text-[11px] font-bold px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                  {q.question_type === 'verbal_analogy' ? 'تناظر لفظي' :
+                                   q.question_type === 'sentence_completion' ? 'إكمال الجمل' :
+                                   q.question_type === 'contextual_error' ? 'الخطأ السياقي' :
+                                   q.question_type === 'quantitative' ? 'كمي' : q.question_type}
+                                </span>
+
+                                <h4 className="font-bold text-xs text-slate-900">{q.title}</h4>
+
+                                {isSelected && (
+                                  <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-2 py-0.5 rounded-full">
+                                    ✓ مضاف للاختبار
+                                  </span>
+                                )}
+                              </div>
+
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleStartInlineEdit(q)}
+                                  className="px-2.5 py-1 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 rounded-lg text-xs font-bold transition flex items-center gap-1 cursor-pointer shadow-2xs"
+                                  title="تعديل هذا السؤال مباشرة"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>تعديل</span>
+                                </button>
+
+                                {onDeleteQuestion && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteQId(q.id)}
+                                    className="p-1 bg-white hover:bg-rose-50 text-slate-400 hover:text-rose-600 border border-slate-200 rounded-lg text-xs transition cursor-pointer"
+                                    title="حذف السؤال من بنك الأسئلة"
+                                  >
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            <p className="text-sm font-bold text-slate-900 pr-8 leading-relaxed">
+                              {q.content}
+                            </p>
+
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 pr-8">
+                              {q.options.map((opt, optI) => {
+                                const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
+                                const cleanText = cleanOptionText(opt);
+                                const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                                const letter = letters[optI] || `${optI + 1}`;
+
+                                return (
+                                  <div
+                                    key={optI}
+                                    className={`p-2 rounded-xl text-xs font-bold border flex items-center justify-between ${
+                                      isCorrect
+                                        ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                                        : 'bg-slate-50/70 border-slate-200 text-slate-700'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-1.5">
+                                      <span className="text-slate-400 font-bold">{letter}.</span>
+                                      <span>{cleanText}</span>
+                                    </div>
+                                    {isCorrect && (
+                                      <span className="text-emerald-700 text-[11px] font-black bg-emerald-100 px-1.5 py-0.5 rounded">
+                                        ✓ الإجابة النموذجية
+                                      </span>
+                                    )}
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {q.explanation && (
+                              <div className="pr-8 text-[11px] text-amber-900 bg-amber-50/80 p-2 rounded-xl border border-amber-200">
+                                <span className="font-bold">الشرح: </span>
+                                {q.explanation}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
-                );
-              })
+                )}
+              </>
             )}
           </div>
         </div>
@@ -1220,8 +2115,13 @@ export const QuizBuilderStudio: React.FC<QuizBuilderStudioProps> = ({
                           <p className="text-xs font-bold text-slate-900 truncate">
                             {q.content || q.title}
                           </p>
-                          <span className="text-[10px] text-slate-400 block">
-                            {q.title}
+                          <span className="text-[10px] text-slate-400 flex items-center gap-1.5 flex-wrap">
+                            <span>{q.title}</span>
+                            {(q.passage_title || q.passage) && (
+                              <span className="text-[9px] bg-indigo-50 text-indigo-700 px-1.5 py-0.2 rounded font-bold border border-indigo-200">
+                                📖 {q.passage_title || 'قطعة استيعاب'}
+                              </span>
+                            )}
                           </span>
                         </div>
                       </div>
