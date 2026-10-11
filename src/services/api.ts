@@ -1,6 +1,6 @@
 import { Question, Quiz, StudentSubmission } from '../types';
 import { INITIAL_QUESTIONS, INITIAL_QUIZZES } from '../data/initialData';
-import { supabase } from '../lib/supabase';
+import { supabase, getApiConfig } from '../lib/supabase';
 
 // Local storage keys for resilient fallback & instant UI cache
 const LS_QUESTIONS = 'qudrat_questions_v1';
@@ -8,6 +8,13 @@ const LS_QUIZZES = 'qudrat_quizzes_v1';
 const LS_SUBMISSIONS = 'qudrat_submissions_v1';
 const LS_ADMIN_AUTH = 'qudrat_admin_auth_v1';
 const LS_ADMIN_PWD = 'qudrat_admin_password_custom_v1';
+
+function getRestBaseUrl(): string {
+  const conf = getApiConfig();
+  let url = conf.apiUrl ? conf.apiUrl.trim() : '/api';
+  if (url.endsWith('/')) url = url.slice(0, -1);
+  return url;
+}
 
 function getLocal<T>(key: string, fallback: T): T {
   try {
@@ -149,9 +156,25 @@ export const api = {
   },
 
   // ==============================================================
-  // QUESTIONS (SUPABASE CLOUD DATABASE + LOCAL CACHE)
+  // QUESTIONS (CLOUD DATABASE VIA API / SUPABASE + LOCAL CACHE)
   // ==============================================================
   async getQuestions(): Promise<Question[]> {
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/questions`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setLocal(LS_QUESTIONS, data);
+            return data;
+          }
+        }
+      } catch (e) {
+        console.warn('REST API questions fetch warning:', e);
+      }
+      return getLocal(LS_QUESTIONS, INITIAL_QUESTIONS);
+    }
+
     try {
       const { data, error } = await supabase
         .from('questions')
@@ -200,20 +223,38 @@ export const api = {
       created_at: new Date().toISOString()
     };
 
-    try {
-      await supabase.from('questions').insert({
-        id: newQ.id,
-        question_type: newQ.question_type,
-        title: newQ.title,
-        content: newQ.content,
-        options: newQ.options,
-        correct_answer: newQ.correct_answer,
-        explanation: newQ.explanation || '',
-        passage: newQ.passage || '',
-        created_at: newQ.created_at
-      });
-    } catch (e) {
-      console.warn('Supabase add question error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/questions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newQ)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+          setLocal(LS_QUESTIONS, [data, ...current]);
+          return data;
+        }
+      } catch (e) {
+        console.warn('REST API add question error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('questions').insert({
+          id: newQ.id,
+          question_type: newQ.question_type,
+          title: newQ.title,
+          content: newQ.content,
+          options: newQ.options,
+          correct_answer: newQ.correct_answer,
+          explanation: newQ.explanation || '',
+          passage: newQ.passage || '',
+          created_at: newQ.created_at
+        });
+      } catch (e) {
+        console.warn('Supabase add question error:', e);
+      }
     }
 
     const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
@@ -222,31 +263,49 @@ export const api = {
   },
 
   async updateQuestion(id: string, updates: Partial<Question>): Promise<Question | null> {
-    try {
-      const dbUpdates: any = {};
-      if (updates.title !== undefined) dbUpdates.title = updates.title;
-      if (updates.content !== undefined) dbUpdates.content = updates.content;
-      if (updates.question_type !== undefined) dbUpdates.question_type = updates.question_type;
-      if (updates.options !== undefined) dbUpdates.options = updates.options;
-      if (updates.correct_answer !== undefined) dbUpdates.correct_answer = updates.correct_answer;
-      if (updates.explanation !== undefined) dbUpdates.explanation = updates.explanation;
-      if (updates.passage !== undefined) dbUpdates.passage = updates.passage;
-
-      const { data, error } = await supabase
-        .from('questions')
-        .update(dbUpdates)
-        .eq('id', id)
-        .select()
-        .maybeSingle();
-
-      if (!error && data) {
-        const updated = mapDbToQuestion(data);
-        const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-        setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
-        return updated;
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/questions/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updates)
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+          setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
+          return updated;
+        }
+      } catch (e) {
+        console.warn('REST API update question error:', e);
       }
-    } catch (e) {
-      console.warn('Supabase update question error:', e);
+    } else {
+      try {
+        const dbUpdates: any = {};
+        if (updates.title !== undefined) dbUpdates.title = updates.title;
+        if (updates.content !== undefined) dbUpdates.content = updates.content;
+        if (updates.question_type !== undefined) dbUpdates.question_type = updates.question_type;
+        if (updates.options !== undefined) dbUpdates.options = updates.options;
+        if (updates.correct_answer !== undefined) dbUpdates.correct_answer = updates.correct_answer;
+        if (updates.explanation !== undefined) dbUpdates.explanation = updates.explanation;
+        if (updates.passage !== undefined) dbUpdates.passage = updates.passage;
+
+        const { data, error } = await supabase
+          .from('questions')
+          .update(dbUpdates)
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+
+        if (!error && data) {
+          const updated = mapDbToQuestion(data);
+          const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+          setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
+          return updated;
+        }
+      } catch (e) {
+        console.warn('Supabase update question error:', e);
+      }
     }
 
     // Local fallback
@@ -259,10 +318,18 @@ export const api = {
   },
 
   async deleteQuestion(id: string): Promise<boolean> {
-    try {
-      await supabase.from('questions').delete().eq('id', id);
-    } catch (e) {
-      console.warn('Supabase delete question error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        await fetch(`${getRestBaseUrl()}/questions/${id}`, { method: 'DELETE' });
+      } catch (e) {
+        console.warn('REST API delete question error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('questions').delete().eq('id', id);
+      } catch (e) {
+        console.warn('Supabase delete question error:', e);
+      }
     }
 
     const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
@@ -271,10 +338,18 @@ export const api = {
   },
 
   async clearAllQuestions(): Promise<boolean> {
-    try {
-      await supabase.from('questions').delete().neq('id', '___none___');
-    } catch (e) {
-      console.warn('Supabase clear questions error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        await fetch(`${getRestBaseUrl()}/questions/all`, { method: 'DELETE' });
+      } catch (e) {
+        console.warn('REST API clear questions error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('questions').delete().neq('id', '___none___');
+      } catch (e) {
+        console.warn('Supabase clear questions error:', e);
+      }
     }
     setLocal(LS_QUESTIONS, []);
     return true;
@@ -343,21 +418,40 @@ export const api = {
     }).filter(q => q.content.trim() !== '');
 
     if (newQuestions.length > 0) {
-      try {
-        const rows = newQuestions.map(q => ({
-          id: q.id,
-          question_type: q.question_type,
-          title: q.title,
-          content: q.content,
-          options: q.options,
-          correct_answer: q.correct_answer,
-          explanation: q.explanation,
-          passage: q.passage,
-          created_at: q.created_at
-        }));
-        await supabase.from('questions').insert(rows);
-      } catch (e) {
-        console.warn('Supabase batch insert error:', e);
+      if (getApiConfig().mode === 'rest_api') {
+        try {
+          const res = await fetch(`${getRestBaseUrl()}/questions/batch`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(newQuestions)
+          });
+          if (res.ok) {
+            const data = await res.json();
+            const added = data.added || newQuestions;
+            const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+            setLocal(LS_QUESTIONS, [...added, ...current]);
+            return { count: added.length, added };
+          }
+        } catch (e) {
+          console.warn('REST API batch insert error:', e);
+        }
+      } else {
+        try {
+          const rows = newQuestions.map(q => ({
+            id: q.id,
+            question_type: q.question_type,
+            title: q.title,
+            content: q.content,
+            options: q.options,
+            correct_answer: q.correct_answer,
+            explanation: q.explanation,
+            passage: q.passage,
+            created_at: q.created_at
+          }));
+          await supabase.from('questions').insert(rows);
+        } catch (e) {
+          console.warn('Supabase batch insert error:', e);
+        }
       }
 
       const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
@@ -368,9 +462,25 @@ export const api = {
   },
 
   // ==============================================================
-  // QUIZZES (SUPABASE CLOUD DATABASE + LOCAL CACHE)
+  // QUIZZES (CLOUD DATABASE VIA API / SUPABASE + LOCAL CACHE)
   // ==============================================================
   async getQuizzes(): Promise<Quiz[]> {
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/quizzes`);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setLocal(LS_QUIZZES, data);
+            return data;
+          }
+        }
+      } catch (e) {
+        console.warn('REST API quizzes fetch error:', e);
+      }
+      return getLocal(LS_QUIZZES, INITIAL_QUIZZES);
+    }
+
     try {
       const { data, error } = await supabase
         .from('quizzes')
@@ -415,6 +525,20 @@ export const api = {
   },
 
   async getQuizById(id: string): Promise<{ quiz: Quiz; questions: Question[] } | null> {
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/quizzes/${id}`);
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.quiz) {
+            return { quiz: data.quiz, questions: data.questions || [] };
+          }
+        }
+      } catch (e) {
+        console.warn('REST API getQuizById error:', e);
+      }
+    }
+
     try {
       const { data: quizData, error } = await supabase
         .from('quizzes')
@@ -474,23 +598,41 @@ export const api = {
       createdAt: new Date().toISOString()
     };
 
-    try {
-      await supabase.from('quizzes').insert({
-        id: newQuiz.id,
-        title: newQuiz.title,
-        description: newQuiz.description,
-        password: newQuiz.password || '',
-        max_attempts: newQuiz.maxAttempts,
-        show_results_immediately: newQuiz.showResultsImmediately,
-        results_released: newQuiz.resultsReleased,
-        show_answer_immediately_on_select: newQuiz.showAnswerImmediatelyOnSelect || false,
-        time_limit_minutes: newQuiz.timeLimitMinutes,
-        question_ids: newQuiz.questionIds,
-        randomize_order: newQuiz.randomizeOrder,
-        created_at: newQuiz.createdAt
-      });
-    } catch (e) {
-      console.warn('Supabase create quiz error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/quizzes`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(newQuiz)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
+          setLocal(LS_QUIZZES, [data, ...current]);
+          return data;
+        }
+      } catch (e) {
+        console.warn('REST API create quiz error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('quizzes').insert({
+          id: newQuiz.id,
+          title: newQuiz.title,
+          description: newQuiz.description,
+          password: newQuiz.password || '',
+          max_attempts: newQuiz.maxAttempts,
+          show_results_immediately: newQuiz.showResultsImmediately,
+          results_released: newQuiz.resultsReleased,
+          show_answer_immediately_on_select: newQuiz.showAnswerImmediatelyOnSelect || false,
+          time_limit_minutes: newQuiz.timeLimitMinutes,
+          question_ids: newQuiz.questionIds,
+          randomize_order: newQuiz.randomizeOrder,
+          created_at: newQuiz.createdAt
+        });
+      } catch (e) {
+        console.warn('Supabase create quiz error:', e);
+      }
     }
 
     const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
@@ -499,34 +641,52 @@ export const api = {
   },
 
   async updateQuiz(id: string, updates: Partial<Quiz>): Promise<Quiz | null> {
-    try {
-      const dbUpdates: any = {};
-      if (updates.title !== undefined) dbUpdates.title = updates.title;
-      if (updates.description !== undefined) dbUpdates.description = updates.description;
-      if (updates.password !== undefined) dbUpdates.password = updates.password;
-      if (updates.maxAttempts !== undefined) dbUpdates.max_attempts = updates.maxAttempts;
-      if (updates.showResultsImmediately !== undefined) dbUpdates.show_results_immediately = updates.showResultsImmediately;
-      if (updates.resultsReleased !== undefined) dbUpdates.results_released = updates.resultsReleased;
-      if (updates.showAnswerImmediatelyOnSelect !== undefined) dbUpdates.show_answer_immediately_on_select = updates.showAnswerImmediatelyOnSelect;
-      if (updates.timeLimitMinutes !== undefined) dbUpdates.time_limit_minutes = updates.timeLimitMinutes;
-      if (updates.questionIds !== undefined) dbUpdates.question_ids = updates.questionIds;
-      if (updates.randomizeOrder !== undefined) dbUpdates.randomize_order = updates.randomizeOrder;
-
-      const { data, error } = await supabase
-        .from('quizzes')
-        .update(dbUpdates)
-        .eq('id', id)
-        .select()
-        .maybeSingle();
-
-      if (!error && data) {
-        const updated = mapDbToQuiz(data);
-        const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
-        setLocal(LS_QUIZZES, current.map(q => q.id === id ? updated : q));
-        return updated;
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/quizzes/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(updates)
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
+          setLocal(LS_QUIZZES, current.map(q => q.id === id ? updated : q));
+          return updated;
+        }
+      } catch (e) {
+        console.warn('REST API update quiz error:', e);
       }
-    } catch (e) {
-      console.warn('Supabase update quiz error:', e);
+    } else {
+      try {
+        const dbUpdates: any = {};
+        if (updates.title !== undefined) dbUpdates.title = updates.title;
+        if (updates.description !== undefined) dbUpdates.description = updates.description;
+        if (updates.password !== undefined) dbUpdates.password = updates.password;
+        if (updates.maxAttempts !== undefined) dbUpdates.max_attempts = updates.maxAttempts;
+        if (updates.showResultsImmediately !== undefined) dbUpdates.show_results_immediately = updates.showResultsImmediately;
+        if (updates.resultsReleased !== undefined) dbUpdates.results_released = updates.resultsReleased;
+        if (updates.showAnswerImmediatelyOnSelect !== undefined) dbUpdates.show_answer_immediately_on_select = updates.showAnswerImmediatelyOnSelect;
+        if (updates.timeLimitMinutes !== undefined) dbUpdates.time_limit_minutes = updates.timeLimitMinutes;
+        if (updates.questionIds !== undefined) dbUpdates.question_ids = updates.questionIds;
+        if (updates.randomizeOrder !== undefined) dbUpdates.randomize_order = updates.randomizeOrder;
+
+        const { data, error } = await supabase
+          .from('quizzes')
+          .update(dbUpdates)
+          .eq('id', id)
+          .select()
+          .maybeSingle();
+
+        if (!error && data) {
+          const updated = mapDbToQuiz(data);
+          const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
+          setLocal(LS_QUIZZES, current.map(q => q.id === id ? updated : q));
+          return updated;
+        }
+      } catch (e) {
+        console.warn('Supabase update quiz error:', e);
+      }
     }
 
     // Local fallback
@@ -539,10 +699,18 @@ export const api = {
   },
 
   async deleteQuiz(id: string): Promise<boolean> {
-    try {
-      await supabase.from('quizzes').delete().eq('id', id);
-    } catch (e) {
-      console.warn('Supabase delete quiz error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        await fetch(`${getRestBaseUrl()}/quizzes/${id}`, { method: 'DELETE' });
+      } catch (e) {
+        console.warn('REST API delete quiz error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('quizzes').delete().eq('id', id);
+      } catch (e) {
+        console.warn('Supabase delete quiz error:', e);
+      }
     }
 
     const current = getLocal<Quiz[]>(LS_QUIZZES, INITIAL_QUIZZES);
@@ -551,9 +719,27 @@ export const api = {
   },
 
   // ==============================================================
-  // SUBMISSIONS (REAL-TIME MULTI-DEVICE CLOUD ACCESS)
+  // SUBMISSIONS (REAL-TIME MULTI-DEVICE CLOUD ACCESS VIA API/SUPABASE)
   // ==============================================================
   async getSubmissions(quizId?: string): Promise<StudentSubmission[]> {
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const url = quizId ? `${getRestBaseUrl()}/submissions?quizId=${encodeURIComponent(quizId)}` : `${getRestBaseUrl()}/submissions`;
+        const res = await fetch(url);
+        if (res.ok) {
+          const data = await res.json();
+          if (Array.isArray(data)) {
+            setLocal(LS_SUBMISSIONS, data);
+            return data;
+          }
+        }
+      } catch (e) {
+        console.warn('REST API submissions fetch error:', e);
+      }
+      const localSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+      return quizId ? localSubs.filter(s => s.quizId === quizId) : localSubs;
+    }
+
     try {
       let query = supabase
         .from('submissions')
@@ -632,23 +818,43 @@ export const api = {
       submittedAt: new Date().toISOString()
     };
 
-    try {
-      await supabase.from('submissions').insert({
-        id: newSub.id,
-        quiz_id: newSub.quizId,
-        student_name: newSub.studentName,
-        student_identifier: newSub.studentIdentifier,
-        attempt_number: newSub.attemptNumber,
-        answers: newSub.answers,
-        score: newSub.score,
-        total_questions: newSub.totalQuestions,
-        percentage: newSub.percentage,
-        duration_seconds: newSub.durationSeconds,
-        released_to_student: newSub.releasedToStudent,
-        submitted_at: newSub.submittedAt
-      });
-    } catch (e) {
-      console.warn('Supabase submission insert error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/submissions`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && data.submission) {
+            const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+            setLocal(LS_SUBMISSIONS, [data.submission, ...currentSubs]);
+            return data;
+          }
+        }
+      } catch (e) {
+        console.warn('REST API submitQuiz error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('submissions').insert({
+          id: newSub.id,
+          quiz_id: newSub.quizId,
+          student_name: newSub.studentName,
+          student_identifier: newSub.studentIdentifier,
+          attempt_number: newSub.attemptNumber,
+          answers: newSub.answers,
+          score: newSub.score,
+          total_questions: newSub.totalQuestions,
+          percentage: newSub.percentage,
+          duration_seconds: newSub.durationSeconds,
+          released_to_student: newSub.releasedToStudent,
+          submitted_at: newSub.submittedAt
+        });
+      } catch (e) {
+        console.warn('Supabase submission insert error:', e);
+      }
     }
 
     const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
@@ -661,32 +867,64 @@ export const api = {
   },
 
   async toggleSubmissionRelease(subId: string): Promise<StudentSubmission | null> {
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        const res = await fetch(`${getRestBaseUrl()}/submissions/${subId}/toggle-release`, {
+          method: 'PUT'
+        });
+        if (res.ok) {
+          const updated = await res.json();
+          const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+          setLocal(LS_SUBMISSIONS, currentSubs.map(s => s.id === subId ? updated : s));
+          return updated;
+        }
+      } catch (e) {
+        console.warn('REST API toggle submission error:', e);
+      }
+    } else {
+      const subs = await this.getSubmissions();
+      const target = subs.find(s => s.id === subId);
+      if (!target) return null;
+
+      const newReleasedState = !target.releasedToStudent;
+
+      try {
+        await supabase
+          .from('submissions')
+          .update({ released_to_student: newReleasedState })
+          .eq('id', subId);
+      } catch (e) {
+        console.warn('Supabase toggle submission release error:', e);
+      }
+
+      const updated: StudentSubmission = { ...target, releasedToStudent: newReleasedState };
+      const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
+      setLocal(LS_SUBMISSIONS, currentSubs.map(s => s.id === subId ? updated : s));
+      return updated;
+    }
+
     const subs = await this.getSubmissions();
     const target = subs.find(s => s.id === subId);
     if (!target) return null;
-
-    const newReleasedState = !target.releasedToStudent;
-
-    try {
-      await supabase
-        .from('submissions')
-        .update({ released_to_student: newReleasedState })
-        .eq('id', subId);
-    } catch (e) {
-      console.warn('Supabase toggle submission release error:', e);
-    }
-
-    const updated: StudentSubmission = { ...target, releasedToStudent: newReleasedState };
+    const updated: StudentSubmission = { ...target, releasedToStudent: !target.releasedToStudent };
     const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
     setLocal(LS_SUBMISSIONS, currentSubs.map(s => s.id === subId ? updated : s));
     return updated;
   },
 
   async deleteSubmission(subId: string): Promise<boolean> {
-    try {
-      await supabase.from('submissions').delete().eq('id', subId);
-    } catch (e) {
-      console.warn('Supabase delete submission error:', e);
+    if (getApiConfig().mode === 'rest_api') {
+      try {
+        await fetch(`${getRestBaseUrl()}/submissions/${subId}`, { method: 'DELETE' });
+      } catch (e) {
+        console.warn('REST API delete submission error:', e);
+      }
+    } else {
+      try {
+        await supabase.from('submissions').delete().eq('id', subId);
+      } catch (e) {
+        console.warn('Supabase delete submission error:', e);
+      }
     }
 
     const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);

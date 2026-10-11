@@ -223,10 +223,17 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
           {/* Action Step 2: Supabase Credentials */}
           <div className="space-y-3 pt-2 border-t border-slate-100">
-            <div className="flex items-center justify-between">
-              <h4 className="text-xs font-black text-slate-900">
-                بيانات الاتصال بـ Supabase (URL & Anon Key)
-              </h4>
+            <div className="flex items-center justify-between flex-wrap gap-2">
+              <div className="flex items-center gap-2">
+                <h4 className="text-xs font-black text-slate-900">
+                  بيانات الاتصال ومفاتيح الـ API (المحددة في .env)
+                </h4>
+                {config.isFromEnv && (
+                  <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-100 text-emerald-800 border border-emerald-300">
+                    ✨ محملة من ملف .env
+                  </span>
+                )}
+              </div>
               <a 
                 href="https://supabase.com/dashboard" 
                 target="_blank" 
@@ -238,10 +245,18 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               </a>
             </div>
 
+            <div className="p-3 bg-blue-50/50 rounded-xl border border-blue-100 text-[11px] text-slate-700 leading-relaxed">
+              💡 <strong>للنشر على Vercel أو الخوادم السحابية:</strong> يمكنك إضافة هذه المفاتيح في إعدادات البيئة (Environment Variables):
+              <div className="mt-1 font-mono text-[10px] bg-slate-900 text-emerald-300 p-2 rounded-lg dir-ltr text-left overflow-x-auto">
+                <div>VITE_SUPABASE_URL="https://lbviiywhshnxjkpqkpur.supabase.co"</div>
+                <div>VITE_SUPABASE_ANON_KEY="eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."</div>
+              </div>
+            </div>
+
             <div className="space-y-2">
               <div>
                 <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  Project URL
+                  Project URL (VITE_SUPABASE_URL)
                 </label>
                 <input
                   type="text"
@@ -255,7 +270,7 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
 
               <div>
                 <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                  Anon Public Key
+                  Anon Public Key (VITE_SUPABASE_ANON_KEY)
                 </label>
                 <input
                   type="text"

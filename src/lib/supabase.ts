@@ -3,25 +3,84 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const LS_SUPABASE_URL = 'qudrat_custom_supabase_url';
 const LS_SUPABASE_KEY = 'qudrat_custom_supabase_key';
 
-const DEFAULT_SUPABASE_URL = 
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) || 
-  'https://lbviiywhshnxjkpqkpur.supabase.co';
+export function readEnvVar(keys: string[]): string {
+  if (typeof import.meta !== 'undefined' && import.meta.env) {
+    for (const key of keys) {
+      const val = (import.meta.env as any)[key];
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+  }
+  if (typeof process !== 'undefined' && process.env) {
+    for (const key of keys) {
+      const val = (process.env as any)[key];
+      if (typeof val === 'string' && val.trim()) return val.trim();
+    }
+  }
+  return '';
+}
 
-const DEFAULT_SUPABASE_ANON_KEY = 
-  (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) || 
-  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxidmlpeXdoc2hueGprcHFrcHVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA3ODkxMTIsImV4cCI6MjEwNjM2NTExMn0.3WeKdTVRUvSln3NcqtBLx7Xx6BFqGvXU5POd6ACbyXA';
+const DEFAULT_SUPABASE_URL = 'https://lbviiywhshnxjkpqkpur.supabase.co';
+const DEFAULT_SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxidmlpeXdoc2hueGprcHFrcHVyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTA3ODkxMTIsImV4cCI6MjEwNjM2NTExMn0.3WeKdTVRUvSln3NcqtBLx7Xx6BFqGvXU5POd6ACbyXA';
 
-export function getSupabaseConfig(): { url: string; key: string; isCustom: boolean } {
+export function getSupabaseConfig(): { 
+  url: string; 
+  key: string; 
+  isCustom: boolean; 
+  isFromEnv: boolean; 
+  envUrl: string; 
+  envKey: string;
+} {
+  const envUrl = readEnvVar(['VITE_SUPABASE_URL', 'SUPABASE_URL', 'NEXT_PUBLIC_SUPABASE_URL']);
+  const envKey = readEnvVar(['VITE_SUPABASE_ANON_KEY', 'SUPABASE_ANON_KEY', 'SUPABASE_KEY', 'NEXT_PUBLIC_SUPABASE_ANON_KEY']);
+
   try {
     const customUrl = localStorage.getItem(LS_SUPABASE_URL);
     const customKey = localStorage.getItem(LS_SUPABASE_KEY);
     if (customUrl && customKey) {
-      return { url: customUrl.trim(), key: customKey.trim(), isCustom: true };
+      return { 
+        url: customUrl.trim(), 
+        key: customKey.trim(), 
+        isCustom: true, 
+        isFromEnv: false, 
+        envUrl, 
+        envKey 
+      };
     }
   } catch {
     // Ignore in non-browser
   }
-  return { url: DEFAULT_SUPABASE_URL, key: DEFAULT_SUPABASE_ANON_KEY, isCustom: false };
+
+  const finalUrl = envUrl || DEFAULT_SUPABASE_URL;
+  const finalKey = envKey || DEFAULT_SUPABASE_ANON_KEY;
+
+  return { 
+    url: finalUrl, 
+    key: finalKey, 
+    isCustom: false, 
+    isFromEnv: Boolean(envUrl && envKey), 
+    envUrl, 
+    envKey 
+  };
+}
+
+export function getApiConfig(): {
+  mode: 'supabase' | 'rest_api';
+  apiUrl: string;
+  supabaseUrl: string;
+  isFromEnv: boolean;
+} {
+  const restUrl = readEnvVar(['VITE_API_URL', 'API_URL', 'VITE_API_BASE_URL', 'NEXT_PUBLIC_API_URL']);
+  const explicitDataSource = readEnvVar(['VITE_DATA_SOURCE', 'DATA_SOURCE']).toLowerCase();
+  const subConfig = getSupabaseConfig();
+
+  const isRest = explicitDataSource === 'api' || (Boolean(restUrl) && explicitDataSource !== 'supabase');
+
+  return {
+    mode: isRest ? 'rest_api' : 'supabase',
+    apiUrl: restUrl || '/api',
+    supabaseUrl: subConfig.url,
+    isFromEnv: isRest ? Boolean(restUrl) : subConfig.isFromEnv
+  };
 }
 
 export let supabase: SupabaseClient = createClient(
@@ -47,7 +106,8 @@ export function resetSupabaseConfig() {
   } catch (e) {
     console.error(e);
   }
-  supabase = createClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY);
+  const config = getSupabaseConfig();
+  supabase = createClient(config.url, config.key);
   return supabase;
 }
 
