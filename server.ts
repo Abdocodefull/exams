@@ -221,6 +221,19 @@ async function startServer() {
     res.json(newQuiz);
   });
 
+  app.post('/api/quizzes/batch', (req, res) => {
+    const db = readDb();
+    const incoming: any[] = Array.isArray(req.body) ? req.body : [req.body];
+    const created: Quiz[] = incoming.map((q, idx) => ({
+      ...q,
+      id: q.id || `quiz-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
+      createdAt: q.createdAt || new Date().toISOString()
+    }));
+    db.quizzes = [...created, ...db.quizzes];
+    writeDb(db);
+    res.json({ success: true, count: created.length, added: created });
+  });
+
   app.put('/api/quizzes/:id', (req, res) => {
     const { id } = req.params;
     const db = readDb();

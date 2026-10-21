@@ -644,6 +644,90 @@ export const api = {
     return newQuiz;
   },
 
+  async uploadQuizzesBatch(rawBatch: any[]): Promise<{ count: number; quizzes: Quiz[]; addedQuestions: Question[] }> {
+    const list = Array.isArray(rawBatch) ? rawBatch : [rawBatch];
+    const createdQuizzes: Quiz[] = [];
+    const allAddedQuestions: Question[] = [];
+
+    for (let i = 0; i < list.length; i++) {
+      const item = list[i];
+      if (!item || typeof item !== 'object') continue;
+
+      let combinedQuestionIds: string[] = [];
+
+      // 1. Process inline questions if any
+      const rawInlineQuestions = item.questions || item.Questions || item.الأسئلة;
+      if (Array.isArray(rawInlineQuestions) && rawInlineQuestions.length > 0) {
+        try {
+          const { added } = await this.uploadQuestionsBatch(rawInlineQuestions);
+          if (added && added.length > 0) {
+            allAddedQuestions.push(...added);
+            combinedQuestionIds.push(...added.map(q => q.id));
+          }
+        } catch (e) {
+          console.warn('Failed to upload inline questions for quiz:', e);
+        }
+      }
+
+      // 2. Process pre-existing question IDs if any
+      const explicitIds = item.question_ids || item.questionIds || item.questions_ids || item.معرفات_الأسئلة || [];
+      if (Array.isArray(explicitIds)) {
+        combinedQuestionIds.push(...explicitIds.map((id: any) => String(id).trim()).filter(Boolean));
+      }
+
+      // Deduplicate IDs
+      combinedQuestionIds = Array.from(new Set(combinedQuestionIds));
+
+      const title = String(item.title || item.name || item.quiz_title || item.العنوان || `اختبار ${i + 1}`).trim();
+      const description = String(item.description || item.desc || item.الوصف || '').trim();
+      const timeLimitMinutes = Number(item.time_limit_minutes ?? item.timeLimitMinutes ?? item.duration ?? item.مدة_الاختبار ?? 0) || 0;
+      const password = String(item.password ?? item.pass ?? item.كلمة_المرور ?? '').trim();
+      const maxAttempts = Number(item.max_attempts ?? item.maxAttempts ?? item.عدد_المحاولات ?? 0) || 0;
+      const showResultsImmediately = item.show_results_immediately !== undefined 
+        ? Boolean(item.show_results_immediately) 
+        : item.showResultsImmediately !== undefined 
+        ? Boolean(item.showResultsImmediately) 
+        : item.إظهار_النتائج !== undefined 
+        ? Boolean(item.إظهار_النتائج) 
+        : true;
+      const showAnswerImmediatelyOnSelect = item.show_answer_immediately_on_select !== undefined
+        ? Boolean(item.show_answer_immediately_on_select)
+        : item.showAnswerImmediatelyOnSelect !== undefined
+        ? Boolean(item.showAnswerImmediatelyOnSelect)
+        : item.تدريب_فوري !== undefined
+        ? Boolean(item.تدريب_فوري)
+        : false;
+      const randomizeOrder = item.randomize_order !== undefined
+        ? Boolean(item.randomize_order)
+        : item.randomizeOrder !== undefined
+        ? Boolean(item.randomizeOrder)
+        : item.خلط_الأسئلة !== undefined
+        ? Boolean(item.خلط_الأسئلة)
+        : true;
+
+      const newQuiz = await this.createQuiz({
+        title,
+        description,
+        password,
+        maxAttempts,
+        timeLimitMinutes,
+        showResultsImmediately,
+        resultsReleased: showResultsImmediately,
+        showAnswerImmediatelyOnSelect,
+        randomizeOrder,
+        questionIds: combinedQuestionIds
+      });
+
+      createdQuizzes.push(newQuiz);
+    }
+
+    return {
+      count: createdQuizzes.length,
+      quizzes: createdQuizzes,
+      addedQuestions: allAddedQuestions
+    };
+  },
+
   async updateQuiz(id: string, updates: Partial<Quiz>): Promise<Quiz | null> {
     if (getApiConfig().mode === 'rest_api') {
       try {

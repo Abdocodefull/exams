@@ -38,7 +38,8 @@ import {
   Edit,
   Pencil,
   KeyRound,
-  Cloud
+  Cloud,
+  FileCode
 } from 'lucide-react';
 import { CloudSyncModal } from './CloudSyncModal';
 
@@ -155,6 +156,89 @@ function smartParseQuestionsJson(rawText: string): any[] {
   });
 }
 
+export function smartParseQuizzesJson(jsonStr: string): any[] {
+  let cleaned = jsonStr.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+  }
+  cleaned = cleaned.replace(/,\s*([}\]])/g, '$1');
+
+  let parsed: any;
+  try {
+    parsed = JSON.parse(cleaned);
+  } catch (err: any) {
+    if (cleaned.startsWith('{') && cleaned.endsWith('}')) {
+      try {
+        parsed = JSON.parse(`[${cleaned}]`);
+      } catch {
+        throw new Error(err.message || 'خطأ في بنية كود الـ JSON');
+      }
+    } else {
+      throw new Error(err.message || 'خطأ في بنية كود الـ JSON');
+    }
+  }
+
+  const rawList = Array.isArray(parsed) ? parsed : (parsed.quizzes || [parsed]);
+  if (!Array.isArray(rawList) || rawList.length === 0) {
+    throw new Error('لم يتم العثور على مصفوفة أو كائن اختبار صالح في ملف الـ JSON');
+  }
+
+  return rawList.map((item: any, idx: number) => {
+    const title = String(item.title || item.name || item.quiz_title || item.العنوان || `اختبار تجريبي جديد ${idx + 1}`).trim();
+    const description = String(item.description || item.desc || item.الوصف || '').trim();
+    const timeLimitMinutes = Number(item.time_limit_minutes ?? item.timeLimitMinutes ?? item.duration ?? item.مدة_الاختبار ?? 0) || 0;
+    const password = String(item.password ?? item.pass ?? item.كلمة_المرور ?? '').trim();
+    const maxAttempts = Number(item.max_attempts ?? item.maxAttempts ?? item.عدد_المحاولات ?? 0) || 0;
+    const showResultsImmediately = item.show_results_immediately !== undefined 
+      ? Boolean(item.show_results_immediately) 
+      : item.showResultsImmediately !== undefined 
+      ? Boolean(item.showResultsImmediately) 
+      : item.إظهار_النتائج !== undefined 
+      ? Boolean(item.إظهار_النتائج) 
+      : true;
+    const showAnswerImmediatelyOnSelect = item.show_answer_immediately_on_select !== undefined
+      ? Boolean(item.show_answer_immediately_on_select)
+      : item.showAnswerImmediatelyOnSelect !== undefined
+      ? Boolean(item.showAnswerImmediatelyOnSelect)
+      : item.تدريب_فوري !== undefined
+      ? Boolean(item.تدريب_فوري)
+      : false;
+    const randomizeOrder = item.randomize_order !== undefined
+      ? Boolean(item.randomize_order)
+      : item.randomizeOrder !== undefined
+      ? Boolean(item.randomizeOrder)
+      : item.خلط_الأسئلة !== undefined
+      ? Boolean(item.خلط_الأسئلة)
+      : true;
+
+    const rawInline = item.questions || item.Questions || item.الأسئلة;
+    let inlineQuestions: any[] = [];
+    if (Array.isArray(rawInline)) {
+      inlineQuestions = rawInline;
+    }
+
+    const rawIds = item.question_ids || item.questionIds || item.questions_ids || item.معرفات_الأسئلة;
+    let questionIds: string[] = [];
+    if (Array.isArray(rawIds)) {
+      questionIds = rawIds.map((id: any) => String(id).trim()).filter(Boolean);
+    }
+
+    return {
+      title,
+      description,
+      timeLimitMinutes,
+      password,
+      maxAttempts,
+      showResultsImmediately,
+      showAnswerImmediatelyOnSelect,
+      randomizeOrder,
+      inlineQuestions,
+      questionIds,
+      rawItem: item
+    };
+  });
+}
+
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ 
   onBackToPortal, 
   onOpenQuizAsStudent 
@@ -259,10 +343,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [quizFormSelectedQuestions, setQuizFormSelectedQuestions] = useState<string[]>([]);
   const [randomSelectCount, setRandomSelectCount] = useState<number>(5);
 
-  // JSON upload file state
+  // JSON upload file state (Questions)
   const [uploadJsonText, setUploadJsonText] = useState('');
   const [uploadParsedQuestions, setUploadParsedQuestions] = useState<any[]>([]);
   const [uploadError, setUploadError] = useState('');
+
+  // JSON upload file state (Quizzes)
+  const [showQuizJsonModal, setShowQuizJsonModal] = useState(false);
+  const [uploadQuizJsonText, setUploadQuizJsonText] = useState('');
+  const [uploadQuizParsedList, setUploadQuizParsedList] = useState<any[]>([]);
+  const [uploadQuizError, setUploadQuizError] = useState('');
+  const [isImportingQuizzes, setIsImportingQuizzes] = useState(false);
 
   // Load all data
   useEffect(() => {
@@ -542,6 +633,139 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'نموذج_أسئلة_قدراتك.json';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  // =========================================================
+  // QUIZ JSON IMPORT HANDLERS
+  // =========================================================
+  const getSampleQuizJson = () => {
+    return JSON.stringify([
+      {
+        "title": "اختبار القدرات التجريبي الشامل (النموذج الذهبي)",
+        "description": "اختبار تدريبي يشمل التناظر اللفظي، إكمال الجمل، الخطأ السياقي، استيعاب المقروء، ومسائل كمية مع الشروحات.",
+        "time_limit_minutes": 25,
+        "password": "",
+        "max_attempts": 2,
+        "show_results_immediately": true,
+        "show_answer_immediately_on_select": false,
+        "randomize_order": true,
+        "questions": [
+          {
+            "question_type": "verbal_analogy",
+            "title": "تناظر لفظي: شمس : ضياء",
+            "content": "شمس : ضياء",
+            "options": ["أ. نار : دفء", "ب. قمر : ليل", "ج. سحاب : مطر", "د. عين : بصر"],
+            "correct_answer": "نار : دفء",
+            "explanation": "العلاقة مصدرية؛ فالشمس مصدر الضياء كما أن النار مصدر الدفء."
+          },
+          {
+            "question_type": "sentence_completion",
+            "title": "إكمال الجمل: حسن الخلق",
+            "content": "حُسن الخلق يذيب .......... كما تذيب الشمس ..........",
+            "options": ["أ. الخطايا - الجليد", "ب. القلوب - الحديد", "ج. النفوس - الصخور", "د. الصداقة - الثلج"],
+            "correct_answer": "الخطايا - الجليد",
+            "explanation": "المعنى الصحيح هو أن حسن الخلق يمحو الخطايا كما تذيب الشمس الجليد."
+          },
+          {
+            "question_type": "contextual_error",
+            "title": "خطأ سياقي: الصفح",
+            "content": "من علامات الذكاء أن تغفر لمن أساء إليك متعمداً لتشجيعه على التكرار.",
+            "options": ["أ. علامات", "ب. الذكاء", "ج. أساء", "د. لتشجيعه"],
+            "correct_answer": "لتشجيعه",
+            "explanation": "الكلمة الخاطئة هي 'لتشجيعه'، والصواب: 'لردعه' أو 'لتأليفه'."
+          },
+          {
+            "passage_title": "قطعة بلوتو والمجموعة الشمسية",
+            "passage_category": "علمية",
+            "passage": "في عام 1930 اكتشف الفلكي الأمريكي كلايد تومبو كوكب بلوتو، وظل يُعتبر الكوكب التاسع لنحو 76 عاماً، حتى قرر الاتحاد الفلكي الدولي عام 2006 إعادة تصنيفه ككوكب قزم.",
+            "questions": [
+              {
+                "question_type": "reading_comprehension",
+                "content": "في أي عام تم تغيير التصنيف الرسمي لكوكب بلوتو؟",
+                "options": ["أ. عام 1930", "ب. عام 2006", "ج. عام 1976", "د. عام 2015"],
+                "correct_answer": "عام 2006",
+                "explanation": "ذكر النص أن الاتحاد الفلكي قرر إعادة تصنيفه في عام 2006 ككوكب قزم."
+              }
+            ]
+          },
+          {
+            "question_type": "quantitative",
+            "title": "كمي: مسألة الأعمار",
+            "content": "إذا كان عمر فهد ثلاثة أضعاف عمر ابنه، ومجموع عمريهما 48 سنة، فكم عمر الابن؟",
+            "options": ["أ. 10 سنوات", "ب. 12 سنة", "ج. 14 سنة", "د. 16 سنة"],
+            "correct_answer": "12 سنة",
+            "explanation": "س + 3س = 48 => 4س = 48 => س = 12 سنة."
+          }
+        ]
+      }
+    ], null, 2);
+  };
+
+  const handleQuizFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setUploadQuizError('');
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const text = event.target?.result as string;
+        setUploadQuizJsonText(text);
+        const list = smartParseQuizzesJson(text);
+        setUploadQuizParsedList(list);
+      } catch (err: any) {
+        setUploadQuizError(`خطأ في قراءة ملف JSON: ${err.message}`);
+        setUploadQuizParsedList([]);
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleConfirmQuizUpload = async () => {
+    if (uploadQuizParsedList.length === 0) return;
+    setIsImportingQuizzes(true);
+    setUploadQuizError('');
+    try {
+      let parsedPayload: any;
+      try {
+        let cleaned = uploadQuizJsonText.trim();
+        if (cleaned.startsWith('```')) {
+          cleaned = cleaned.replace(/^```[a-zA-Z]*\n?/, '').replace(/\n?```$/, '').trim();
+        }
+        cleaned = cleaned.replace(/,\s*([}\]])/g, '$1');
+        parsedPayload = JSON.parse(cleaned);
+      } catch {
+        parsedPayload = uploadQuizParsedList.map(q => q.rawItem || q);
+      }
+
+      const res = await api.uploadQuizzesBatch(parsedPayload);
+      if (res.addedQuestions && res.addedQuestions.length > 0) {
+        setQuestions(prev => [...res.addedQuestions, ...prev]);
+      }
+      if (res.quizzes && res.quizzes.length > 0) {
+        setQuizzes(prev => [...res.quizzes, ...prev]);
+      }
+
+      setShowQuizJsonModal(false);
+      setUploadQuizJsonText('');
+      setUploadQuizParsedList([]);
+      triggerToast(`تم استيراد ${res.count} اختبار(ات) و ${res.addedQuestions.length} سؤال بنجاح! 🚀`);
+    } catch (err: any) {
+      setUploadQuizError(`حدث خطأ أثناء حفظ الاختبارات: ${err.message || 'خطأ غير متوقع'}`);
+    } finally {
+      setIsImportingQuizzes(false);
+    }
+  };
+
+  const handleDownloadSampleQuizJson = () => {
+    const sample = getSampleQuizJson();
+    const blob = new Blob([sample], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'نموذج_اختبار_شامل_قدراتك.json';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -908,13 +1132,31 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 </p>
               </div>
 
-              <button
-                onClick={handleOpenCreateQuiz}
-                className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-sm transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
-              >
-                <Plus className="w-4 h-4" />
-                <span>إنشاء اختبار جديد</span>
-              </button>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUploadQuizJsonText('');
+                    setUploadQuizParsedList([]);
+                    setUploadQuizError('');
+                    setShowQuizJsonModal(true);
+                  }}
+                  className="px-4 py-2.5 bg-white hover:bg-blue-50 text-[#1777c5] font-black rounded-xl text-xs sm:text-sm border-2 border-blue-200 hover:border-blue-300 transition flex items-center gap-2 shadow-xs cursor-pointer font-['Cairo',sans-serif]"
+                  title="استيراد أو إضافة اختبارات بصيغة JSON"
+                >
+                  <FileCode className="w-4 h-4 text-[#1777c5]" />
+                  <span>إضافة اختبار عبر JSON</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleOpenCreateQuiz}
+                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>إنشاء اختبار جديد</span>
+                </button>
+              </div>
             </div>
 
             {/* Quizzes List */}
@@ -922,13 +1164,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               <div className="bg-white border-2 border-slate-200 rounded-3xl p-12 text-center shadow-sm">
                 <BookOpen className="w-12 h-12 text-slate-400 mx-auto mb-3" />
                 <h3 className="text-lg font-bold text-slate-800 mb-1">لا توجد اختبارات مضافة حالياً</h3>
-                <p className="text-xs text-slate-500 mb-4">ابدأ بإنشاء اختبار وتحديد الأسئلة من بنك الأسئلة</p>
-                <button
-                  onClick={handleOpenCreateQuiz}
-                  className="px-5 py-2.5 bg-amber-400 text-slate-950 font-bold rounded-xl text-xs cursor-pointer"
-                >
-                  إنشاء اختبارك الأول
-                </button>
+                <p className="text-xs text-slate-500 mb-5">ابدأ بإنشاء اختبار وتحديد الأسئلة أو قم باستيراد اختبار جاهز بصيغة JSON</p>
+                <div className="flex items-center justify-center gap-3 flex-wrap">
+                  <button
+                    onClick={handleOpenCreateQuiz}
+                    className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs cursor-pointer shadow-sm font-['Cairo',sans-serif]"
+                  >
+                    إنشاء اختبارك الأول
+                  </button>
+                  <button
+                    onClick={() => {
+                      setUploadQuizJsonText('');
+                      setUploadQuizParsedList([]);
+                      setUploadQuizError('');
+                      setShowQuizJsonModal(true);
+                    }}
+                    className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-[#1777c5] border border-blue-200 font-bold rounded-xl text-xs cursor-pointer shadow-sm flex items-center gap-1.5 font-['Cairo',sans-serif]"
+                  >
+                    <FileCode className="w-4 h-4" />
+                    <span>إضافة اختبار عبر JSON</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
@@ -1582,6 +1838,241 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                 className="flex-1 py-3 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 font-black rounded-xl text-xs shadow-md font-['Cairo',sans-serif] cursor-pointer"
               >
                 استيراد الأسئلة للبنك
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ==================================================== */}
+      {/* MODAL 2.5: IMPORT QUIZZES VIA JSON                   */}
+      {/* ==================================================== */}
+      {showQuizJsonModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white border-2 border-slate-200 rounded-3xl p-6 sm:p-8 max-w-2xl w-full max-h-[92vh] overflow-y-auto shadow-2xl animate-in fade-in duration-200">
+            <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-10 h-10 rounded-2xl bg-blue-50 text-[#1777c5] flex items-center justify-center border border-blue-200">
+                  <FileCode className="w-5 h-5 text-[#1777c5]" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-black text-slate-900 font-['Cairo',sans-serif]">
+                    إضافة اختبارات بصيغة JSON
+                  </h2>
+                  <p className="text-[11px] text-slate-500 font-medium">
+                    استيراد اختبارات متكاملة بإعداداتها وأسئلتها المضمنة بنقرة واحدة
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowQuizJsonModal(false)}
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-sm font-bold transition cursor-pointer"
+              >
+                ✕
+              </button>
+            </div>
+
+            {/* Quick Actions Bar */}
+            <div className="mb-4 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="text-xs font-bold text-slate-700">الصيغ المدعومة للاستيراد:</span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const sample = getSampleQuizJson();
+                      setUploadQuizJsonText(sample);
+                      try {
+                        const list = smartParseQuizzesJson(sample);
+                        setUploadQuizParsedList(list);
+                        setUploadQuizError('');
+                      } catch {}
+                      triggerToast('تم إدراج نموذج الاختبار التجريبي للتجربة 📋');
+                    }}
+                    className="text-[11px] font-bold text-[#1777c5] hover:text-blue-900 bg-blue-50 hover:bg-blue-100 border border-blue-200 px-2.5 py-1 rounded-lg cursor-pointer transition flex items-center gap-1 shadow-2xs"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+                    <span>تحميل نموذج اختبار متكامل للتجربة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadSampleQuizJson}
+                    className="text-[11px] font-bold text-slate-600 hover:text-slate-800 bg-slate-100 hover:bg-slate-200 border border-slate-200 px-2.5 py-1 rounded-lg cursor-pointer transition flex items-center gap-1 shadow-2xs"
+                    title="تنزيل ملف JSON كملف إلى جهازك"
+                  >
+                    <Download className="w-3.5 h-3.5 text-slate-500" />
+                    <span>تنزيل الملف</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Supported format breakdown */}
+              <div className="bg-slate-50 p-3 rounded-2xl border border-slate-200 text-[11px] text-slate-600 space-y-1.5">
+                <div>
+                  • <strong>إضافة اختبار مع أسئلته كاملة (Inline):</strong>{' '}
+                  <code className="text-blue-700 bg-blue-50/80 px-1 py-0.5 rounded text-[10px]">
+                    {`[{"title": "عنوان الاختبار", "time_limit_minutes": 30, "questions": [...]}]`}
+                  </code>
+                </div>
+                <div>
+                  • <strong>إضافة اختبار بربط أسئلة موجودة مسبقاً:</strong>{' '}
+                  <code className="text-blue-700 bg-blue-50/80 px-1 py-0.5 rounded text-[10px]">
+                    {`[{"title": "عنوان الاختبار", "question_ids": ["q-1", "q-2"]}]`}
+                  </code>
+                </div>
+                <div className="text-[10px] text-slate-500 pt-0.5">
+                  ✓ يدعم إضافة اختبار واحد <code className="text-slate-700 font-bold">{`{...}`}</code> أو مصفوفة اختبارات <code className="text-slate-700 font-bold">{`[...]`}</code>. الأسئلة المضمنة تُحفظ تلقائياً في بنك الأسئلة وتُربط بالاختبار.
+                </div>
+              </div>
+            </div>
+
+            {uploadQuizError && (
+              <div className="p-3 mb-4 bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold rounded-xl flex items-center gap-2">
+                <XCircle className="w-4 h-4 flex-shrink-0" />
+                <span>{uploadQuizError}</span>
+              </div>
+            )}
+
+            {/* File Drag & Drop / Upload */}
+            <div className="border-2 border-dashed border-blue-300 bg-blue-50/30 rounded-2xl p-5 text-center hover:border-blue-500 transition mb-4">
+              <Upload className="w-8 h-8 text-[#1777c5] mx-auto mb-2" />
+              <label className="text-xs font-black text-[#1777c5] hover:text-blue-900 cursor-pointer block mb-1">
+                اختر ملف .json من جهازك
+                <input
+                  type="file"
+                  accept=".json"
+                  onChange={handleQuizFileUpload}
+                  className="hidden"
+                />
+              </label>
+              <span className="text-[11px] text-slate-500">أو يمكنك لصق كود الـ JSON في الصندوق أدناه</span>
+            </div>
+
+            {/* Textarea */}
+            <div className="mb-4">
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="text-xs font-bold text-slate-700">كود الـ JSON:</label>
+                {uploadQuizJsonText && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUploadQuizJsonText('');
+                      setUploadQuizParsedList([]);
+                      setUploadQuizError('');
+                    }}
+                    className="text-[10px] text-slate-400 hover:text-rose-600 font-bold transition"
+                  >
+                    مسح النص ✕
+                  </button>
+                )}
+              </div>
+              <textarea
+                value={uploadQuizJsonText}
+                onChange={e => {
+                  const val = e.target.value;
+                  setUploadQuizJsonText(val);
+                  if (!val.trim()) {
+                    setUploadQuizParsedList([]);
+                    setUploadQuizError('');
+                    return;
+                  }
+                  try {
+                    const list = smartParseQuizzesJson(val);
+                    setUploadQuizParsedList(list);
+                    setUploadQuizError('');
+                  } catch (err: any) {
+                    setUploadQuizParsedList([]);
+                    if (val.trim().length > 15) {
+                      setUploadQuizError(err.message || 'خطأ في تنسيق كود الـ JSON');
+                    }
+                  }
+                }}
+                rows={7}
+                placeholder="ألصق كود الـ JSON للاختبارات هنا مباشرة..."
+                className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-2xl text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600 focus:bg-white transition"
+              />
+            </div>
+
+            {/* Parsing Summary Preview */}
+            {uploadQuizParsedList.length > 0 && (
+              <div className="p-3.5 bg-emerald-50 border border-emerald-300 rounded-2xl text-xs text-emerald-900 font-bold mb-4 space-y-2">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                    <span>
+                      تم التعرف على <strong className="text-emerald-950 font-black">{uploadQuizParsedList.length}</strong> اختبار(ات) صالح(ة) للاستيراد
+                    </span>
+                  </div>
+                  <span className="text-[11px] bg-emerald-200 text-emerald-950 px-2 py-0.5 rounded-full font-black">
+                    جاهز للحفظ
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 pt-1 border-t border-emerald-200/70 text-[11px]">
+                  {uploadQuizParsedList.map((qz, idx) => (
+                    <div key={idx} className="flex items-center justify-between bg-white/70 p-2 rounded-xl">
+                      <div className="flex items-center gap-2 truncate">
+                        <span className="w-5 h-5 rounded-full bg-emerald-600 text-white flex items-center justify-center text-[10px] font-black flex-shrink-0">
+                          {idx + 1}
+                        </span>
+                        <span className="font-black text-slate-900 truncate">{qz.title}</span>
+                      </div>
+                      <div className="flex items-center gap-2 text-[10px] text-slate-600 flex-shrink-0">
+                        {qz.timeLimitMinutes > 0 && (
+                          <span className="bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded font-bold">
+                            ⏱️ {qz.timeLimitMinutes} دقيقة
+                          </span>
+                        )}
+                        {qz.inlineQuestions.length > 0 && (
+                          <span className="bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded font-bold">
+                            {qz.inlineQuestions.length} سؤال مدمج
+                          </span>
+                        )}
+                        {qz.questionIds.length > 0 && (
+                          <span className="bg-purple-100 text-purple-900 px-1.5 py-0.5 rounded font-bold">
+                            {qz.questionIds.length} سؤال مرتبط
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Modal Actions */}
+            <div className="flex gap-3 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setShowQuizJsonModal(false)}
+                disabled={isImportingQuizzes}
+                className="flex-1 py-3 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-700 font-bold rounded-xl text-xs cursor-pointer transition"
+              >
+                إلغاء
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmQuizUpload}
+                disabled={uploadQuizParsedList.length === 0 || isImportingQuizzes}
+                className="flex-1 py-3 bg-amber-400 hover:bg-amber-300 disabled:opacity-40 text-slate-950 font-black rounded-xl text-xs shadow-md font-['Cairo',sans-serif] cursor-pointer transition flex items-center justify-center gap-2"
+              >
+                {isImportingQuizzes ? (
+                  <>
+                    <RefreshCw className="w-4 h-4 animate-spin" />
+                    <span>جارٍ معالجة وحفظ الاختبارات والأسئلة...</span>
+                  </>
+                ) : (
+                  <>
+                    <Check className="w-4 h-4 stroke-[3]" />
+                    <span>
+                      {uploadQuizParsedList.length > 0
+                        ? `حفظ ونشر ${uploadQuizParsedList.length} اختبار 🚀`
+                        : 'استيراد الاختبارات'}
+                    </span>
+                  </>
+                )}
               </button>
             </div>
           </div>
