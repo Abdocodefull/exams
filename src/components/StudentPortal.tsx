@@ -29,7 +29,11 @@ import {
   Award, 
   RotateCcw, 
   Eye, 
-  CheckSquare 
+  CheckSquare,
+  Maximize2,
+  Minimize2,
+  ChevronDown,
+  ChevronUp
 } from 'lucide-react';
 
 interface StudentPortalProps {
@@ -86,6 +90,8 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   const [durationSeconds, setDurationSeconds] = useState(0);
   const [remainingTime, setRemainingTime] = useState<number | null>(null);
   const [showConfirmModal, setShowConfirmModal] = useState(false);
+  // Mobile passage height limit: 'quarter' (25%-30% of viewport) or 'half' (45%-50% of viewport)
+  const [passageSizeMobile, setPassageSizeMobile] = useState<'quarter' | 'half'>('quarter');
 
   // Submission results
   const [submission, setSubmission] = useState<StudentSubmission | null>(null);
@@ -788,37 +794,74 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </button>
               </div>
 
-              {/* Reading Comprehension Passage & Question Side-by-Side Layout */}
+              {/* Reading Comprehension Passage & Question Layout */}
               {currentQ.passage && currentQ.passage.trim() !== '' ? (
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">
-                  {/* Right Column (اليمين): النص القرائي / القطعة */}
-                  <div className="md:col-span-6 bg-white rounded-3xl p-6 sm:p-7 border-2 border-indigo-200 shadow-sm sticky top-20 flex flex-col max-h-[calc(100vh-140px)]">
-                    <div className="flex items-center justify-between gap-2 pb-3.5 mb-3 border-b border-indigo-100 flex-shrink-0">
-                      <div className="flex items-center gap-2 text-indigo-900 font-black text-sm sm:text-base font-['Cairo',sans-serif]">
-                        <BookOpen className="w-5 h-5 text-indigo-600" />
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4 md:gap-6 items-start">
+                  {/* Right Column (اليمين): النص القرائي / القطعة - محدد الحجم على الهاتف لربع أو نصف الشاشة */}
+                  <div className={`md:col-span-6 bg-white rounded-2xl md:rounded-3xl p-4 sm:p-5 md:p-7 border-2 border-indigo-200 shadow-sm sticky top-14 md:top-20 z-10 flex flex-col transition-all duration-200 ${
+                    passageSizeMobile === 'half'
+                      ? 'max-h-[46vh]'
+                      : 'max-h-[26vh] sm:max-h-[30vh]'
+                  } md:max-h-[calc(100vh-140px)]`}>
+                    <div className="flex items-center justify-between gap-2 pb-2.5 md:pb-3.5 mb-2 md:mb-3 border-b border-indigo-100 flex-shrink-0">
+                      <div className="flex items-center gap-2 text-indigo-900 font-black text-xs sm:text-sm md:text-base font-['Cairo',sans-serif]">
+                        <BookOpen className="w-4 h-4 md:w-5 md:h-5 text-indigo-600 flex-shrink-0" />
                         <span>النص القرائي (القطعة)</span>
                       </div>
-                      <span className="text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
-                        استيعاب المقروء
-                      </span>
+
+                      <div className="flex items-center gap-1.5">
+                        {/* Mobile size toggle (ربع / نصف الصفحة لكيلا تحجب الصفحة كاملة) */}
+                        <button
+                          type="button"
+                          onClick={() => setPassageSizeMobile(prev => prev === 'quarter' ? 'half' : 'quarter')}
+                          className="md:hidden flex items-center gap-1 text-[11px] font-bold px-2.5 py-1 rounded-xl bg-indigo-50 text-indigo-800 border border-indigo-200 hover:bg-indigo-100 transition cursor-pointer"
+                          title="تغيير ارتفاع القطعة على الهاتف"
+                        >
+                          {passageSizeMobile === 'quarter' ? (
+                            <>
+                              <Maximize2 className="w-3 h-3 text-indigo-600" />
+                              <span>توسيع (نصف الشاشة)</span>
+                            </>
+                          ) : (
+                            <>
+                              <Minimize2 className="w-3 h-3 text-indigo-600" />
+                              <span>تصغير (ربع الشاشة)</span>
+                            </>
+                          )}
+                        </button>
+
+                        <span className="hidden sm:inline-block text-xs font-bold text-indigo-700 bg-indigo-50 px-2.5 py-0.5 rounded-full border border-indigo-200">
+                          استيعاب المقروء
+                        </span>
+                      </div>
                     </div>
-                    <div className="flex-1 overflow-y-auto pl-1 text-slate-800 text-sm sm:text-base leading-relaxed sm:leading-loose font-medium select-text space-y-3">
+
+                    {/* Scrollable text container */}
+                    <div className="flex-1 overflow-y-auto pl-1 pr-0.5 text-slate-800 text-xs sm:text-sm md:text-base leading-relaxed sm:leading-loose font-medium select-text space-y-2.5">
                       {currentQ.passage.split('\n').filter(p => p.trim() !== '').map((para, pIdx) => (
                         <p key={pIdx} className="leading-relaxed sm:leading-loose">
                           {para}
                         </p>
                       ))}
                     </div>
+
+                    {/* Mobile scroll hint footer */}
+                    <div className="md:hidden pt-1.5 mt-1 border-t border-indigo-50 flex items-center justify-between text-[10px] text-indigo-600 font-bold flex-shrink-0">
+                      <span>مرّر لقراءة باقي القطعة ↕</span>
+                      <span className="text-slate-400">
+                        {passageSizeMobile === 'quarter' ? 'ارتفاع: ربع الصفحة' : 'ارتفاع: نصف الصفحة'}
+                      </span>
+                    </div>
                   </div>
 
                   {/* Left Column (اليسار): نص السؤال والخيارات والتوضيح */}
-                  <div className="md:col-span-6 space-y-6">
+                  <div className="md:col-span-6 space-y-4 md:space-y-6">
                     {/* Question Stem */}
-                    <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-blue-100 shadow-md">
-                      <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-2">
+                    <div className="bg-white rounded-2xl md:rounded-3xl p-4 sm:p-6 md:p-8 border-2 border-blue-100 shadow-md">
+                      <span className="text-xs font-extrabold text-blue-600 uppercase tracking-wider block mb-1.5 md:mb-2">
                         نص السؤال:
                       </span>
-                      <h2 className="text-lg sm:text-xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
+                      <h2 className="text-base sm:text-lg md:text-xl font-bold text-slate-900 font-['Cairo',sans-serif] leading-relaxed">
                         {currentQ.content}
                       </h2>
                     </div>
@@ -1496,7 +1539,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                   {/* Reading Passage if exists */}
                   {q.passage && (
-                    <div className="mb-3 p-3 bg-indigo-50/60 rounded-2xl border border-indigo-100 text-xs text-slate-700">
+                    <div className="mb-3 p-3 bg-indigo-50/60 rounded-2xl border border-indigo-100 text-xs text-slate-700 max-h-36 sm:max-h-48 overflow-y-auto">
                       <span className="font-bold text-indigo-900 block mb-1">القطعة:</span>
                       {q.passage}
                     </div>
