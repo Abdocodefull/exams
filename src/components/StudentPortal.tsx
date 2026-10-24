@@ -3,7 +3,13 @@ import { BrandLogo, QudratLogoEmblem } from './BrandLogo';
 import { GlossyCornerTubes } from './StudentHeroIllustration';
 import { AppLoader } from './AppLoader';
 import { Question, Quiz, StudentSubmission } from '../types';
-import { api } from '../services/api';
+import { 
+  api, 
+  cleanOptionText, 
+  isAnswerCorrect, 
+  resolveCorrectAnswerDisplay, 
+  recalculateSubmissionScore 
+} from '../services/api';
 import { 
   CheckCircle2, 
   XCircle, 
@@ -17,24 +23,18 @@ import {
   Lock, 
   User, 
   RefreshCw, 
-  FileText,
-  KeyRound,
-  BookOpen,
-  Award,
-  RotateCcw,
-  Eye,
-  CheckSquare
+  FileText, 
+  KeyRound, 
+  BookOpen, 
+  Award, 
+  RotateCcw, 
+  Eye, 
+  CheckSquare 
 } from 'lucide-react';
 
 interface StudentPortalProps {
   onOpenTeacherLogin: () => void;
   initialQuizId?: string | null;
-}
-
-// Clean option text from repeated prefixes like "أ.", "أ-", etc.
-function cleanOptionText(option: string): string {
-  if (!option) return '';
-  return option.replace(/^[أ-يA-Za-z0-9][\.\-\:\)]\s*/, '').trim();
 }
 
 export const StudentPortal: React.FC<StudentPortalProps> = ({ 
@@ -526,20 +526,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                 </span>
               </div>
 
-              <div className="flex items-center justify-between bg-white/90 p-3 rounded-xl border border-amber-200">
-                <div>
-                  <span className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
-                    %{latestPastSubmission.percentage}
-                  </span>
-                  <span className="text-xs text-slate-600 font-bold block">
-                    ({latestPastSubmission.score} من {latestPastSubmission.totalQuestions} إجابة صحيحة)
-                  </span>
-                </div>
-                <div className="text-left text-xs text-slate-500 font-semibold space-y-0.5">
-                  <div>⏱️ {formatTime(latestPastSubmission.durationSeconds)}</div>
-                  <div>📅 {new Date(latestPastSubmission.submittedAt).toLocaleDateString('ar-SA')}</div>
-                </div>
-              </div>
+              {(() => {
+                const pastVerified = recalculateSubmissionScore(latestPastSubmission, activeQuestions);
+                return (
+                  <div className="flex items-center justify-between bg-white/90 p-3 rounded-xl border border-amber-200">
+                    <div>
+                      <span className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
+                        %{pastVerified.percentage}
+                      </span>
+                      <span className="text-xs text-slate-600 font-bold block">
+                        ({pastVerified.score} من {pastVerified.totalQuestions} إجابة صحيحة)
+                      </span>
+                    </div>
+                    <div className="text-left text-xs text-slate-500 font-semibold space-y-0.5">
+                      <div>⏱️ {formatTime(latestPastSubmission.durationSeconds)}</div>
+                      <div>📅 {new Date(latestPastSubmission.submittedAt).toLocaleDateString('ar-SA')}</div>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Primary Action 1: Open Detailed Questions & Answers Review */}
               <button
@@ -837,10 +842,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                         const isSelected = selectedOption === rawOption;
                         const isInstantMode = Boolean(activeQuiz?.showAnswerImmediatelyOnSelect);
                         
-                        const cleanRawOption = (rawOption || '').trim();
-                        const cleanCorrectAnswer = (currentQ.correct_answer || '').trim();
-                        const isThisOptionCorrect = cleanRawOption === cleanCorrectAnswer || 
-                          cleanOptionText(cleanRawOption) === cleanOptionText(cleanCorrectAnswer);
+                        const isThisOptionCorrect = isAnswerCorrect(rawOption, currentQ.correct_answer, currentQ.options);
 
                         const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
                         const letter = optionLetters[optIdx] || `${optIdx + 1}`;
@@ -930,12 +932,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                             </div>
                             <div>
                               <h4 className="font-black text-slate-900 text-sm font-['Cairo',sans-serif]">
-                                {cleanOptionText(answers[currentQ.id]) === cleanOptionText(currentQ.correct_answer)
+                                {isAnswerCorrect(answers[currentQ.id], currentQ.correct_answer, currentQ.options)
                                   ? 'إجابة صحيحة! أحسنت وممتاز 🎉'
                                   : 'توضيح الإجابة النموذجية 💡'}
                               </h4>
                               <span className="text-xs text-slate-600 font-semibold">
-                                الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{cleanOptionText(currentQ.correct_answer)}</strong>
+                                الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{resolveCorrectAnswerDisplay(currentQ.correct_answer, currentQ.options)}</strong>
                               </span>
                             </div>
                           </div>
@@ -983,10 +985,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       const isSelected = selectedOption === rawOption;
                       const isInstantMode = Boolean(activeQuiz?.showAnswerImmediatelyOnSelect);
                       
-                      const cleanRawOption = (rawOption || '').trim();
-                      const cleanCorrectAnswer = (currentQ.correct_answer || '').trim();
-                      const isThisOptionCorrect = cleanRawOption === cleanCorrectAnswer || 
-                        cleanOptionText(cleanRawOption) === cleanOptionText(cleanCorrectAnswer);
+                      const isThisOptionCorrect = isAnswerCorrect(rawOption, currentQ.correct_answer, currentQ.options);
 
                       const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
                       const letter = optionLetters[optIdx] || `${optIdx + 1}`;
@@ -1076,12 +1075,12 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                           </div>
                           <div>
                             <h4 className="font-black text-slate-900 text-sm sm:text-base font-['Cairo',sans-serif]">
-                              {cleanOptionText(answers[currentQ.id]) === cleanOptionText(currentQ.correct_answer)
+                              {isAnswerCorrect(answers[currentQ.id], currentQ.correct_answer, currentQ.options)
                                 ? 'إجابة صحيحة! أحسنت وممتاز 🎉'
                                 : 'توضيح الإجابة النموذجية 💡'}
                             </h4>
                             <span className="text-xs text-slate-600 font-semibold">
-                              الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{cleanOptionText(currentQ.correct_answer)}</strong>
+                              الإجابة الصحيحة هي: <strong className="text-emerald-800 font-black">{resolveCorrectAnswerDisplay(currentQ.correct_answer, currentQ.options)}</strong>
                             </span>
                           </div>
                         </div>
@@ -1325,8 +1324,11 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
   // ==============================================================
   if (viewState === 'results' && submission) {
     const questions = activeQuestions.length > 0 ? activeQuestions : [];
-    const correctCount = submission.score;
-    const wrongCount = submission.totalQuestions - correctCount;
+    const verified = recalculateSubmissionScore(submission, questions);
+    const correctCount = verified.score;
+    const totalCount = verified.totalQuestions;
+    const wrongCount = Math.max(0, totalCount - correctCount);
+    const percentage = verified.percentage;
     const canRetry = activeQuiz && (activeQuiz.maxAttempts === 0 || pastSubmissions.length < activeQuiz.maxAttempts);
 
     return (
@@ -1380,19 +1382,19 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                       cy="60"
                       r="50"
                       className={`${
-                        submission.percentage >= 80 ? 'stroke-emerald-500' :
-                        submission.percentage >= 60 ? 'stroke-amber-500' : 'stroke-rose-500'
+                        percentage >= 80 ? 'stroke-emerald-500' :
+                        percentage >= 60 ? 'stroke-amber-500' : 'stroke-rose-500'
                       } transition-all duration-1000`}
                       strokeWidth="10"
                       strokeDasharray={2 * Math.PI * 50}
-                      strokeDashoffset={2 * Math.PI * 50 * (1 - submission.percentage / 100)}
+                      strokeDashoffset={2 * Math.PI * 50 * (1 - percentage / 100)}
                       strokeLinecap="round"
                       fill="transparent"
                     />
                   </svg>
                   <div className="absolute flex flex-col items-center justify-center">
                     <span className="text-4xl font-black font-['Cairo',sans-serif] text-slate-900">
-                      %{submission.percentage}
+                      %{percentage}
                     </span>
                     <span className="text-xs text-slate-500 font-bold">النسبة المئوية</span>
                   </div>
@@ -1400,17 +1402,17 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                 <div className="mt-3">
                   <span className={`px-4 py-1 rounded-full text-xs font-black border ${
-                    submission.percentage >= 90
+                    percentage >= 90
                       ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
-                      : submission.percentage >= 75
+                      : percentage >= 75
                       ? 'bg-blue-100 text-blue-800 border-blue-300'
-                      : submission.percentage >= 50
+                      : percentage >= 50
                       ? 'bg-amber-100 text-amber-800 border-amber-300'
                       : 'bg-rose-100 text-rose-800 border-rose-300'
                   }`}>
-                    {submission.percentage >= 90 ? 'ممتاز جداً 🌟' :
-                     submission.percentage >= 75 ? 'مستوى رائع 👍' :
-                     submission.percentage >= 50 ? 'جيد - بحاجة لمزيد من التدريب 💡' : 'يحتاج إلى مراجعة وتدريب 📚'}
+                    {percentage >= 90 ? 'ممتاز جداً 🌟' :
+                     percentage >= 75 ? 'مستوى رائع 👍' :
+                     percentage >= 50 ? 'جيد - بحاجة لمزيد من التدريب 💡' : 'يحتاج إلى مراجعة وتدريب 📚'}
                   </span>
                 </div>
               </div>
@@ -1450,7 +1452,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
             {questions.map((q, idx) => {
               const studentAnswer = (submission.answers[q.id] || '').trim();
               const correctAnswer = (q.correct_answer || '').trim();
-              const isCorrect = Boolean(studentAnswer && (studentAnswer === correctAnswer || cleanOptionText(studentAnswer) === cleanOptionText(correctAnswer)));
+              const isCorrect = isAnswerCorrect(studentAnswer, correctAnswer, q.options);
               const isSkipped = !studentAnswer;
 
               return (
@@ -1518,15 +1520,15 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
 
                     <div className="p-4 rounded-2xl border bg-emerald-50/70 border-emerald-300 text-emerald-950">
                       <span className="block text-xs opacity-75 mb-1 font-semibold">الإجابة النموذجية الصحيحة:</span>
-                      <span className="text-sm font-bold">{cleanOptionText(correctAnswer)}</span>
+                      <span className="text-sm font-bold">{resolveCorrectAnswerDisplay(correctAnswer, q.options)}</span>
                     </div>
                   </div>
 
                   {/* Options List Preview */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
                     {q.options.map((opt, optI) => {
-                      const isChosen = cleanOptionText(studentAnswer) === cleanOptionText(opt);
-                      const isThisCorrect = cleanOptionText(correctAnswer) === cleanOptionText(opt);
+                      const isChosen = cleanOptionText(studentAnswer) === cleanOptionText(opt) || studentAnswer === opt;
+                      const isThisCorrect = isAnswerCorrect(opt, correctAnswer, q.options);
                       const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
 
                       let optBoxStyle = 'bg-slate-50 border-slate-200 text-slate-600';

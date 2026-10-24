@@ -1,6 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Question, Quiz, StudentSubmission } from '../types';
-import { api } from '../services/api';
+import { 
+  api, 
+  cleanOptionText, 
+  isAnswerCorrect, 
+  resolveCorrectAnswerDisplay, 
+  recalculateSubmissionScore 
+} from '../services/api';
 import { BrandLogo } from './BrandLogo';
 import { ConfirmModal } from './ConfirmModal';
 import { QuizBuilderStudio } from './QuizBuilderStudio';
@@ -51,11 +57,6 @@ import { CloudSyncModal } from './CloudSyncModal';
 interface AdminDashboardProps {
   onBackToPortal: () => void;
   onOpenQuizAsStudent: (quizId: string) => void;
-}
-
-function cleanOptionText(option: string): string {
-  if (!option) return '';
-  return option.replace(/^[أ-يA-Za-z0-9][\.\-\:\)]\s*/, '').trim();
 }
 
 function parseSmartOptions(rawOptions: any): string[] {
@@ -910,12 +911,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     const headers = ['اسم الطالب', 'اسم الاختبار', 'الدرجة', 'الإجمالي', 'النسبة المئوية %', 'رقم المحاولة', 'الوقت المستغرق (ثواني)', 'تاريخ التسليم'];
     const rows = submissions.map(s => {
       const q = quizzes.find(qz => qz.id === s.quizId);
+      const quizQuestions = questions.filter(item => q?.questionIds.includes(item.id));
+      const verified = recalculateSubmissionScore(s, quizQuestions);
       return [
         `"${s.studentName}"`,
         `"${q?.title || s.quizId}"`,
-        s.score,
-        s.totalQuestions,
-        `${s.percentage}%`,
+        verified.score,
+        verified.totalQuestions,
+        `${verified.percentage}%`,
         s.attemptNumber,
         s.durationSeconds,
         `"${new Date(s.submittedAt).toLocaleString('ar-SA')}"`
@@ -946,12 +949,17 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
     return matchesQuiz && matchesSearch;
   });
 
-  // Summary stats
+  // Summary stats with verified percentage
   const totalSubmissions = submissions.length;
+  const verifiedPercentages = submissions.map(s => {
+    const q = quizzes.find(qz => qz.id === s.quizId);
+    const quizQuestions = questions.filter(item => q?.questionIds.includes(item.id));
+    return recalculateSubmissionScore(s, quizQuestions).percentage;
+  });
   const avgScore = totalSubmissions > 0 
-    ? Math.round(submissions.reduce((acc, cur) => acc + cur.percentage, 0) / totalSubmissions) 
+    ? Math.round(verifiedPercentages.reduce((acc, cur) => acc + cur, 0) / totalSubmissions) 
     : 0;
-  const passCount = submissions.filter(s => s.percentage >= 60).length;
+  const passCount = verifiedPercentages.filter(pct => pct >= 60).length;
   const passRate = totalSubmissions > 0 ? Math.round((passCount / totalSubmissions) * 100) : 0;
 
   // ==============================================================
@@ -1742,7 +1750,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
                           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pr-11 pt-1">
                             {q.options.map((opt, optI) => {
-                              const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
+                              const isCorrect = isAnswerCorrect(opt, q.correct_answer, q.options);
                               const cleanText = cleanOptionText(opt);
                               const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
                               const letter = letters[optI] || `${optI + 1}`;
@@ -1884,6 +1892,11 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             {filteredSubmissions.map(sub => {
                               const quiz = quizzes.find(q => q.id === sub.quizId);
                               const isReleased = sub.releasedToStudent || quiz?.resultsReleased || quiz?.showResultsImmediately;
+                              const quizQuestions = questions.filter(q => quiz?.questionIds.includes(q.id));
+                              const verified = recalculateSubmissionScore(sub, quizQuestions);
+                              const displayScore = verified.score;
+                              const displayTotal = verified.totalQuestions;
+                              const displayPercentage = verified.percentage;
 
                               return (
                                 <tr key={sub.id} className="hover:bg-slate-50/70 transition">
@@ -1894,15 +1907,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                     {quiz?.title || sub.quizId}
                                   </td>
                                   <td className="p-4 text-center font-bold text-slate-800 tabular-nums">
-                                    {sub.score} / {sub.totalQuestions}
+                                    {displayScore} / {displayTotal}
                                   </td>
                                   <td className="p-4 text-center tabular-nums">
                                     <span className={`font-black text-xs ${
-                                      sub.percentage >= 80 ? 'text-emerald-700' :
-                                      sub.percentage >= 60 ? 'text-amber-700' :
+                                      displayPercentage >= 80 ? 'text-emerald-700' :
+                                      displayPercentage >= 60 ? 'text-amber-700' :
                                       'text-rose-700'
                                     }`}>
-                                      %{sub.percentage}
+                                      %{displayPercentage}
                                     </span>
                                   </td>
                                   <td className="p-4 text-center text-slate-600 font-bold tabular-nums">
@@ -2658,72 +2671,79 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
       {viewingSubmission && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white border-2 border-slate-200 rounded-3xl p-6 sm:p-8 max-w-3xl w-full max-h-[90vh] overflow-y-auto shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-6">
-              <div>
-                <span className="text-xs text-blue-600 font-bold">ورقة إجابة الطالب</span>
-                <h3 className="text-xl font-black text-slate-900 font-['Cairo',sans-serif]">
-                  {viewingSubmission.studentName}
-                </h3>
-              </div>
+            {(() => {
+              const modalQuizQuestions = questions.filter(q => {
+                const quiz = quizzes.find(qz => qz.id === viewingSubmission.quizId);
+                return quiz?.questionIds.includes(q.id);
+              });
+              const modalVerified = recalculateSubmissionScore(viewingSubmission, modalQuizQuestions);
 
-              <div className="flex items-center gap-3">
-                <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-xl font-black text-sm">
-                  %{viewingSubmission.percentage} ({viewingSubmission.score}/{viewingSubmission.totalQuestions})
-                </span>
-                <button
-                  onClick={() => setViewingSubmission(null)}
-                  className="text-slate-400 hover:text-slate-700 cursor-pointer font-bold"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-
-            {/* Answer items */}
-            <div className="space-y-4">
-              {questions
-                .filter(q => {
-                  const quiz = quizzes.find(qz => qz.id === viewingSubmission.quizId);
-                  return quiz?.questionIds.includes(q.id);
-                })
-                .map((q, idx) => {
-                  const studentAns = (viewingSubmission.answers[q.id] || '').trim();
-                  const correctAns = (q.correct_answer || '').trim();
-                  const isCorrect = studentAns === correctAns;
-
-                  return (
-                    <div
-                      key={q.id}
-                      className={`p-4 rounded-2xl border-2 ${
-                        isCorrect ? 'bg-emerald-50/50 border-emerald-300' : 'bg-rose-50/50 border-rose-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between mb-2 text-xs">
-                        <span className="font-bold text-slate-900">السؤال {idx + 1}: {q.title}</span>
-                        <span className={`font-black ${isCorrect ? 'text-emerald-700' : 'text-rose-700'}`}>
-                          {isCorrect ? '✓ إجابة صحيحة' : '✗ إجابة خاطئة'}
-                        </span>
-                      </div>
-
-                      <p className="text-sm font-bold text-slate-900 mb-3">{q.content}</p>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
-                        <div className={`p-3 rounded-xl border ${
-                          isCorrect ? 'bg-emerald-100/60 border-emerald-300 text-emerald-950 font-bold' : 'bg-rose-100/60 border-rose-300 text-rose-950 font-bold'
-                        }`}>
-                          <span className="block opacity-75 mb-0.5 text-[11px]">إجابة الطالب:</span>
-                          <span>{studentAns || 'لم يجب'}</span>
-                        </div>
-
-                        <div className="p-3 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-950 font-bold">
-                          <span className="block opacity-75 mb-0.5 text-[11px]">الإجابة النموذجية:</span>
-                          <span>{correctAns}</span>
-                        </div>
-                      </div>
+              return (
+                <>
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-4 mb-6">
+                    <div>
+                      <span className="text-xs text-blue-600 font-bold">ورقة إجابة الطالب</span>
+                      <h3 className="text-xl font-black text-slate-900 font-['Cairo',sans-serif]">
+                        {viewingSubmission.studentName}
+                      </h3>
                     </div>
-                  );
-                })}
-            </div>
+
+                    <div className="flex items-center gap-3">
+                      <span className="px-3 py-1 bg-amber-100 text-amber-900 border border-amber-300 rounded-xl font-black text-sm">
+                        %{modalVerified.percentage} ({modalVerified.score}/{modalVerified.totalQuestions})
+                      </span>
+                      <button
+                        onClick={() => setViewingSubmission(null)}
+                        className="text-slate-400 hover:text-slate-700 cursor-pointer font-bold"
+                      >
+                        ✕
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Answer items */}
+                  <div className="space-y-4">
+                    {modalQuizQuestions.map((q, idx) => {
+                      const studentAns = (viewingSubmission.answers[q.id] || '').trim();
+                      const correctAns = (q.correct_answer || '').trim();
+                      const isCorrect = isAnswerCorrect(studentAns, correctAns, q.options);
+
+                      return (
+                        <div
+                          key={q.id}
+                          className={`p-4 rounded-2xl border-2 ${
+                            isCorrect ? 'bg-emerald-50/50 border-emerald-300' : 'bg-rose-50/50 border-rose-300'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between mb-2 text-xs">
+                            <span className="font-bold text-slate-900">السؤال {idx + 1}: {q.title}</span>
+                            <span className={`font-black ${isCorrect ? 'text-emerald-700' : 'text-rose-700'}`}>
+                              {isCorrect ? '✓ إجابة صحيحة' : '✗ إجابة خاطئة'}
+                            </span>
+                          </div>
+
+                          <p className="text-sm font-bold text-slate-900 mb-3">{q.content}</p>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                            <div className={`p-3 rounded-xl border ${
+                              isCorrect ? 'bg-emerald-100/60 border-emerald-300 text-emerald-950 font-bold' : 'bg-rose-100/60 border-rose-300 text-rose-950 font-bold'
+                            }`}>
+                              <span className="block opacity-75 mb-0.5 text-[11px]">إجابة الطالب:</span>
+                              <span>{cleanOptionText(studentAns) || 'لم يجب'}</span>
+                            </div>
+
+                            <div className="p-3 rounded-xl border bg-emerald-50 border-emerald-300 text-emerald-950 font-bold">
+                              <span className="block opacity-75 mb-0.5 text-[11px]">الإجابة النموذجية:</span>
+                              <span>{resolveCorrectAnswerDisplay(correctAns, q.options)}</span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              );
+            })()}
 
             <div className="mt-6 pt-4 border-t border-slate-100">
               <button

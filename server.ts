@@ -282,9 +282,91 @@ async function startServer() {
     res.json(results);
   });
 
+function cleanOptionText(option: string): string {
+  if (!option) return '';
+  return String(option)
+    .trim()
+    .replace(/^[\(\[]?(?:[أإابجدهوزA-Da-d1-5]|هـ)[\)\]\.\-\:\،\/]+\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeTextForMatch(text: string): string {
+  if (!text) return '';
+  return cleanOptionText(text)
+    .replace(/ـ+/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/[\u064B-\u065F]/g, '')
+    .replace(/\s*:\s*/g, ':')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const LETTER_MAP: Record<string, number> = {
+  'أ': 0, 'ا': 0, 'a': 0, '1': 0,
+  'ب': 1, 'b': 1, '2': 1,
+  'ج': 2, 'c': 2, '3': 2,
+  'د': 3, 'd': 3, '4': 3,
+  'هـ': 4, 'ه': 4, 'e': 4, '5': 4
+};
+
+function isAnswerCorrect(studentAnswer?: string | null, correctAnswer?: string | null, options?: string[]): boolean {
+  if (!studentAnswer || !studentAnswer.trim()) return false;
+  if (!correctAnswer || !correctAnswer.trim()) return false;
+
+  const sRaw = String(studentAnswer).trim();
+  const cRaw = String(correctAnswer).trim();
+
+  if (sRaw === cRaw) return true;
+
+  const sClean = cleanOptionText(sRaw);
+  const cClean = cleanOptionText(cRaw);
+  if (sClean && cClean && sClean === cClean) return true;
+
+  const sNorm = normalizeTextForMatch(sRaw);
+  const cNorm = normalizeTextForMatch(cRaw);
+  if (sNorm && cNorm && sNorm === cNorm) return true;
+
+  if (options && Array.isArray(options) && options.length > 0) {
+    const cCodeMatch = cRaw.replace(/[\.\-\:\)\(\[\]]/g, '').trim().toLowerCase();
+    if (LETTER_MAP[cCodeMatch] !== undefined) {
+      const targetOpt = options[LETTER_MAP[cCodeMatch]];
+      if (targetOpt) {
+        if (sRaw === targetOpt.trim()) return true;
+        if (sClean === cleanOptionText(targetOpt)) return true;
+        if (sNorm === normalizeTextForMatch(targetOpt)) return true;
+      }
+    }
+
+    const sCodeMatch = sRaw.replace(/[\.\-\:\)\(\[\]]/g, '').trim().toLowerCase();
+    if (LETTER_MAP[sCodeMatch] !== undefined) {
+      const chosenOpt = options[LETTER_MAP[sCodeMatch]];
+      if (chosenOpt) {
+        if (cRaw === chosenOpt.trim()) return true;
+        if (cClean === cleanOptionText(chosenOpt)) return true;
+        if (cNorm === normalizeTextForMatch(chosenOpt)) return true;
+      }
+    }
+
+    const sIdx = options.findIndex(opt => 
+      opt.trim() === sRaw || cleanOptionText(opt) === sClean || normalizeTextForMatch(opt) === sNorm
+    );
+    const cIdx = options.findIndex(opt => 
+      opt.trim() === cRaw || cleanOptionText(opt) === cClean || normalizeTextForMatch(opt) === cNorm
+    );
+    if (sIdx !== -1 && cIdx !== -1 && sIdx === cIdx) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
   app.post('/api/submissions', (req, res) => {
     const db = readDb();
-    const { quizId, studentName, studentIdentifier, answers, durationSeconds } = req.body;
+    const { quizId, studentName, studentIdentifier, answers, durationSeconds, score: clientScore, totalQuestions: clientTotal } = req.body;
     
     const quiz = db.quizzes.find(q => q.id === quizId);
     if (!quiz) {
@@ -308,14 +390,21 @@ async function startServer() {
     const quizQuestions = db.questions.filter(q => quiz.questionIds.includes(q.id));
     let score = 0;
     quizQuestions.forEach(q => {
-      const studentAns = (answers[q.id] || '').trim();
-      const correctAns = (q.correct_answer || '').trim();
-      if (studentAns && studentAns === correctAns) {
+      const studentAns = (answers && answers[q.id]) ? answers[q.id] : '';
+      if (isAnswerCorrect(studentAns, q.correct_answer, q.options)) {
         score++;
       }
     });
 
-    const totalQuestions = quizQuestions.length;
+    let totalQuestions = quizQuestions.length;
+    // If questions were stored in client/Supabase and not all present in local db.json, use client-verified counts
+    if (clientTotal && clientTotal > totalQuestions) {
+      totalQuestions = clientTotal;
+      score = typeof clientScore === 'number' ? clientScore : score;
+    } else if (typeof clientScore === 'number' && clientScore > score) {
+      score = clientScore;
+    }
+
     const percentage = totalQuestions > 0 ? Math.round((score / totalQuestions) * 100) : 0;
 
     const newSubmission: StudentSubmission = {
@@ -324,9 +413,9 @@ async function startServer() {
       studentName: studentName.trim(),
       studentIdentifier: studentIdentifier || `student-${Date.now()}`,
       attemptNumber: prevAttempts.length + 1,
-      answers,
+      answers: answers || {},
       score,
-      totalQuestions,
+      totalQuestions: totalQuestions || 1,
       percentage,
       durationSeconds: durationSeconds || 0,
       submittedAt: new Date().toISOString(),

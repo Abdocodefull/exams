@@ -1,6 +1,11 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { Question, Quiz } from '../types';
-import { api } from '../services/api';
+import { 
+  api, 
+  cleanOptionText, 
+  isAnswerCorrect, 
+  resolveCorrectAnswerDisplay 
+} from '../services/api';
 import { QudratLogoEmblem } from './BrandLogo';
 import { AppLoader } from './AppLoader';
 import {
@@ -82,11 +87,6 @@ interface DrawElement {
   size: number;
   points: Point[];
   text?: string;
-}
-
-function cleanOptionText(option: string): string {
-  if (!option) return '';
-  return option.replace(/^[أ-يA-Za-z0-9][\.\-\:\)]\s*/, '').trim();
 }
 
 function getCategoryKicker(type: string): string {
@@ -1310,9 +1310,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                           ).includes(optIdx);
                           const isSelected = selectedOptions[currentQuestion.id] === rawOption;
                           const isRevealed = Boolean(revealedAnswers[currentQuestion.id]);
-                          const isCorrect =
-                            rawOption.trim() === (currentQuestion.correct_answer || '').trim() ||
-                            cleanText === cleanOptionText(currentQuestion.correct_answer || '');
+                          const isCorrect = isAnswerCorrect(rawOption, currentQuestion.correct_answer, currentQuestion.options);
 
                           let cardClasses = isDarkBg
                             ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-amber-400'
@@ -1444,9 +1442,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                         ).includes(optIdx);
                         const isSelected = selectedOptions[currentQuestion.id] === rawOption;
                         const isRevealed = Boolean(revealedAnswers[currentQuestion.id]);
-                        const isCorrect =
-                          rawOption.trim() === (currentQuestion.correct_answer || '').trim() ||
-                          cleanText === cleanOptionText(currentQuestion.correct_answer || '');
+                        const isCorrect = isAnswerCorrect(rawOption, currentQuestion.correct_answer, currentQuestion.options);
 
                         let cardClasses = isDarkBg
                           ? 'bg-slate-800/90 border-slate-700 text-slate-100 hover:border-amber-400'

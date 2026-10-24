@@ -77,6 +77,142 @@ function mapDbToQuiz(row: any): Quiz {
   };
 }
 
+export function cleanOptionText(option: string): string {
+  if (!option) return '';
+  return String(option)
+    .trim()
+    .replace(/^[\(\[]?(?:[أإابجدهوزA-Da-d1-5]|هـ)[\)\]\.\-\:\،\/]+\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeTextForMatch(text: string): string {
+  if (!text) return '';
+  return cleanOptionText(text)
+    .replace(/ـ+/g, '') // remove tatweel
+    .replace(/[أإآ]/g, 'ا') // normalize alef
+    .replace(/ة/g, 'ه') // normalize ta marbuta
+    .replace(/[\u064B-\u065F]/g, '') // strip diacritics / tashkeel
+    .replace(/\s*:\s*/g, ':') // normalize analogy colons
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+const OPTION_PREFIX_REGEX = /^[\(\[]?([أإابجدهوزA-Da-d1-5]|هـ)[\)\]\.\-\:\،\/]?$/;
+const LETTER_MAP: Record<string, number> = {
+  'أ': 0, 'ا': 0, 'a': 0, '1': 0,
+  'ب': 1, 'b': 1, '2': 1,
+  'ج': 2, 'c': 2, '3': 2,
+  'د': 3, 'd': 3, '4': 3,
+  'هـ': 4, 'ه': 4, 'e': 4, '5': 4
+};
+
+export function isAnswerCorrect(
+  studentAnswer?: string | null,
+  correctAnswer?: string | null,
+  options?: string[]
+): boolean {
+  if (!studentAnswer || !studentAnswer.trim()) return false;
+  if (!correctAnswer || !correctAnswer.trim()) return false;
+
+  const sRaw = String(studentAnswer).trim();
+  const cRaw = String(correctAnswer).trim();
+
+  // 1. Direct exact match
+  if (sRaw === cRaw) return true;
+
+  // 2. Cleaned prefix match
+  const sClean = cleanOptionText(sRaw);
+  const cClean = cleanOptionText(cRaw);
+  if (sClean && cClean && sClean === cClean) return true;
+
+  // 3. Normalized Arabic match (ignores tashkeel, alef variations, tatweel)
+  const sNorm = normalizeTextForMatch(sRaw);
+  const cNorm = normalizeTextForMatch(cRaw);
+  if (sNorm && cNorm && sNorm === cNorm) return true;
+
+  // 4. Check if correct_answer was given as letter/index e.g. "أ", "ب", "ج", "د" or "1", "2"
+  if (options && Array.isArray(options) && options.length > 0) {
+    // If correct answer matches a single letter or index
+    const cCodeMatch = cRaw.replace(/[\.\-\:\)\(\[\]]/g, '').trim().toLowerCase();
+    if (LETTER_MAP[cCodeMatch] !== undefined) {
+      const targetOpt = options[LETTER_MAP[cCodeMatch]];
+      if (targetOpt) {
+        if (sRaw === targetOpt.trim()) return true;
+        if (sClean === cleanOptionText(targetOpt)) return true;
+        if (sNorm === normalizeTextForMatch(targetOpt)) return true;
+      }
+    }
+
+    // If student answer was just a letter/index
+    const sCodeMatch = sRaw.replace(/[\.\-\:\)\(\[\]]/g, '').trim().toLowerCase();
+    if (LETTER_MAP[sCodeMatch] !== undefined) {
+      const chosenOpt = options[LETTER_MAP[sCodeMatch]];
+      if (chosenOpt) {
+        if (cRaw === chosenOpt.trim()) return true;
+        if (cClean === cleanOptionText(chosenOpt)) return true;
+        if (cNorm === normalizeTextForMatch(chosenOpt)) return true;
+      }
+    }
+
+    // Check which option student selected vs which option matches correctAnswer
+    const sIdx = options.findIndex(opt => 
+      opt.trim() === sRaw || cleanOptionText(opt) === sClean || normalizeTextForMatch(opt) === sNorm
+    );
+    const cIdx = options.findIndex(opt => 
+      opt.trim() === cRaw || cleanOptionText(opt) === cClean || normalizeTextForMatch(opt) === cNorm
+    );
+    if (sIdx !== -1 && cIdx !== -1 && sIdx === cIdx) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+export function resolveCorrectAnswerDisplay(correctAnswer: string, options?: string[]): string {
+  if (!correctAnswer) return '';
+  const cRaw = correctAnswer.trim();
+  const cCode = cRaw.replace(/[\.\-\:\)\(\[\]]/g, '').trim().toLowerCase();
+
+  if (options && Array.isArray(options) && LETTER_MAP[cCode] !== undefined) {
+    const matched = options[LETTER_MAP[cCode]];
+    if (matched) return cleanOptionText(matched);
+  }
+  return cleanOptionText(cRaw) || cRaw;
+}
+
+export function recalculateSubmissionScore(
+  submission: StudentSubmission,
+  questions: Question[]
+): { score: number; totalQuestions: number; percentage: number } {
+  if (!questions || questions.length === 0) {
+    return {
+      score: submission.score || 0,
+      totalQuestions: submission.totalQuestions || 1,
+      percentage: submission.percentage || 0
+    };
+  }
+
+  let calculatedScore = 0;
+  questions.forEach(q => {
+    const studentAns = submission.answers ? submission.answers[q.id] : undefined;
+    if (isAnswerCorrect(studentAns, q.correct_answer, q.options)) {
+      calculatedScore++;
+    }
+  });
+
+  const totalQuestions = questions.length;
+  const percentage = Math.round((calculatedScore / totalQuestions) * 100);
+
+  return {
+    score: calculatedScore,
+    totalQuestions,
+    percentage
+  };
+}
+
 // Convert Supabase DB Submission row to frontend StudentSubmission model
 function mapDbToSubmission(row: any): StudentSubmission {
   let ans = row.answers;
@@ -877,12 +1013,11 @@ export const api = {
       throw new Error(`لقد استنفدت الحد الأقصى للمحاولات (${quiz.maxAttempts} محاولات)`);
     }
 
-    // Calculate score
+    // Calculate accurate score using universal answer matcher
     let score = 0;
     questions.forEach(q => {
-      const studentAns = (answers[q.id] || '').trim();
-      const correctAns = (q.correct_answer || '').trim();
-      if (studentAns && studentAns === correctAns) {
+      const studentAns = answers[q.id];
+      if (isAnswerCorrect(studentAns, q.correct_answer, q.options)) {
         score++;
       }
     });
@@ -911,14 +1046,32 @@ export const api = {
         const res = await fetch(`${getRestBaseUrl()}/submissions`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload)
+          body: JSON.stringify({
+            ...payload,
+            score,
+            totalQuestions,
+            percentage
+          })
         });
         if (res.ok) {
           const data = await res.json();
           if (data && data.submission) {
+            // Ensure verified score is preserved if server db had fewer questions
+            const serverSub = data.submission;
+            const finalSub: StudentSubmission = {
+              ...serverSub,
+              score: Math.max(serverSub.score, score),
+              totalQuestions: Math.max(serverSub.totalQuestions, totalQuestions),
+              percentage: Math.max(serverSub.totalQuestions, totalQuestions) > 0 
+                ? Math.round((Math.max(serverSub.score, score) / Math.max(serverSub.totalQuestions, totalQuestions)) * 100) 
+                : percentage
+            };
             const currentSubs = getLocal<StudentSubmission[]>(LS_SUBMISSIONS, []);
-            setLocal(LS_SUBMISSIONS, [data.submission, ...currentSubs]);
-            return data;
+            setLocal(LS_SUBMISSIONS, [finalSub, ...currentSubs]);
+            return {
+              submission: finalSub,
+              quizReleased: Boolean(data.quizReleased ?? isReleased)
+            };
           }
         }
       } catch (e) {
