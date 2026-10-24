@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { BrandLogo, QudratLogoEmblem } from './BrandLogo';
 import { GlossyCornerTubes } from './StudentHeroIllustration';
+import { AppLoader } from './AppLoader';
 import { Question, Quiz, StudentSubmission } from '../types';
 import { api } from '../services/api';
 import { 
@@ -377,6 +378,16 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
         return { label: 'قدرات عامة', color: 'bg-blue-100 text-blue-800 border-blue-300' };
     }
   };
+
+  if (loadingQuiz) {
+    return (
+      <AppLoader
+        fullScreen
+        title="جارٍ تحميل الاختبار والأسئلة..."
+        subtitle="يرجى الانتظار لحظات بينما نقوم بتجهيز ورقة الأسئلة والقطع الاستيعابية"
+      />
+    );
+  }
 
   // ==============================================================
   // VIEW 1: CLEAN LANDING PAGE (ONLY HERO SECTION WITH USER LOGO)

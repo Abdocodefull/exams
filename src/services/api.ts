@@ -703,7 +703,7 @@ export const api = {
         ? Boolean(item.randomizeOrder)
         : item.خلط_الأسئلة !== undefined
         ? Boolean(item.خلط_الأسئلة)
-        : true;
+        : false;
 
       const newQuiz = await this.createQuiz({
         title,

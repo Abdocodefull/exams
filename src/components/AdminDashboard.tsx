@@ -4,6 +4,8 @@ import { api } from '../services/api';
 import { BrandLogo } from './BrandLogo';
 import { ConfirmModal } from './ConfirmModal';
 import { QuizBuilderStudio } from './QuizBuilderStudio';
+import { OpenBoardStudio } from './OpenBoardStudio';
+import { AppLoader, QuizzesSkeletonGrid, QuestionsSkeletonList } from './AppLoader';
 import { 
   FileText, 
   HelpCircle, 
@@ -39,7 +41,10 @@ import {
   Pencil,
   KeyRound,
   Cloud,
-  FileCode
+  FileCode,
+  MonitorPlay,
+  LayoutDashboard,
+  Layers
 } from 'lucide-react';
 import { CloudSyncModal } from './CloudSyncModal';
 
@@ -209,7 +214,7 @@ export function smartParseQuizzesJson(jsonStr: string): any[] {
       ? Boolean(item.randomizeOrder)
       : item.خلط_الأسئلة !== undefined
       ? Boolean(item.خلط_الأسئلة)
-      : true;
+      : false;
 
     const rawInline = item.questions || item.Questions || item.الأسئلة;
     let inlineQuestions: any[] = [];
@@ -249,8 +254,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   const [authError, setAuthError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Active Tab: 'quizzes' | 'questions' | 'submissions'
-  const [activeTab, setActiveTab] = useState<'quizzes' | 'questions' | 'submissions'>('quizzes');
+  // Active Page in Multi-Page Admin Workspace
+  const [activeTab, setActiveTab] = useState<'overview' | 'quizzes' | 'questions' | 'submissions' | 'settings'>('overview');
+  const [showOpenBoard, setShowOpenBoard] = useState<boolean>(false);
+  const [openBoardQuizId, setOpenBoardQuizId] = useState<string | null>(null);
 
   // Data states
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -650,7 +657,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         "max_attempts": 2,
         "show_results_immediately": true,
         "show_answer_immediately_on_select": false,
-        "randomize_order": true,
+        "randomize_order": false,
         "questions": [
           {
             "question_type": "verbal_analogy",
@@ -1013,10 +1020,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   }
 
   // ==============================================================
-  // MAIN DASHBOARD (LIGHT MODE WITH SIGNATURE BLUE)
+  // MULTI-PAGE ADMIN WORKSPACE (SIDEBAR + INDEPENDENT PAGES)
   // ==============================================================
+  const pageTitleMap: Record<typeof activeTab, { title: string; subtitle: string }> = {
+    overview: {
+      title: 'الرئيسية ومركز التحكم السريع',
+      subtitle: 'نظرة عامة شاملة، تشغيل السبورة التفاعلية OpenBoard، وإدارة الاختبارات'
+    },
+    quizzes: {
+      title: 'صفحة إدارة الاختبارات والروابط',
+      subtitle: 'إنشاء الاختبارات، استيراد JSON، فتح الاختبار في السبورة التفاعلية، ومشاركة الروابط'
+    },
+    questions: {
+      title: 'صفحة بنك الأسئلة والقطع الاستيعابية',
+      subtitle: 'إدارة الأسئلة المصنفة، قطع استيعاب المقروء، والرفع الجماعي عبر JSON'
+    },
+    submissions: {
+      title: 'صفحة سجل نتائج الطلاب والتقارير',
+      subtitle: 'متابعة تسليمات الطلاب، كشف الإجابات النموذجية، وتصدير ملفات الدرجات'
+    },
+    settings: {
+      title: 'صفحة الإعدادات والربط السحابي',
+      subtitle: 'إدارة أمان حساب المعلم، مزامنة قاعدة البيانات السحابية، وأدوات النظام'
+    }
+  };
+
   return (
-    <div className="min-h-screen bg-[#f4f8fc] text-slate-800 flex flex-col select-none">
+    <div dir="rtl" className="min-h-screen bg-[#f4f8fc] text-slate-800 flex flex-col lg:flex-row select-none font-['Cairo',sans-serif]">
       {/* Toast Notification */}
       {toastMessage && (
         <div className="fixed top-5 left-1/2 transform -translate-x-1/2 z-50 bg-amber-400 text-slate-950 font-black px-6 py-3 rounded-2xl shadow-2xl flex items-center gap-2 animate-bounce border-2 border-slate-900">
@@ -1025,646 +1055,970 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
         </div>
       )}
 
-      {/* Top Navbar in Signature Blue */}
-      <header className="bg-[#1777c5] text-white px-4 sm:px-8 py-3.5 flex items-center justify-between sticky top-0 z-40 shadow-md">
-        <div className="flex items-center gap-4">
-          <BrandLogo size="sm" />
-          <span className="hidden sm:inline-block bg-white/20 text-white text-xs px-2.5 py-1 rounded-full border border-white/30 font-bold">
-            لوحة المعلم والإدارة
-          </span>
+      {/* ==================================================== */}
+      {/* RIGHT SIDEBAR NAVIGATION (DEDICATED MULTI-PAGE MENU) */}
+      {/* ==================================================== */}
+      <aside className="w-full lg:w-72 bg-[#1777c5] text-white flex flex-col justify-between lg:min-h-screen lg:sticky lg:top-0 z-40 shadow-xl shrink-0">
+        <div>
+          {/* Brand Header */}
+          <div className="p-5 border-b border-white/15 flex items-center justify-between">
+            <BrandLogo size="sm" showSubtitle />
+            <button
+              onClick={handleLogout}
+              title="تسجيل الخروج"
+              className="lg:hidden p-2 bg-white/15 hover:bg-rose-500 text-white rounded-xl transition cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Dedicated OpenBoard Studio Quick Launch Button */}
+          <div className="p-4 border-b border-white/15">
+            <button
+              type="button"
+              onClick={() => {
+                setOpenBoardQuizId(quizzes[0]?.id || null);
+                setShowOpenBoard(true);
+              }}
+              className="w-full py-3.5 px-4 bg-gradient-to-l from-amber-400 via-amber-300 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 rounded-2xl font-black text-xs sm:text-sm shadow-lg flex items-center justify-between gap-2 cursor-pointer transition group"
+            >
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-slate-950/10 flex items-center justify-center">
+                  <MonitorPlay className="w-5 h-5 text-slate-950" />
+                </div>
+                <div className="text-right">
+                  <span className="block leading-tight font-black">السبورة التفاعلية</span>
+                  <span className="text-[10px] font-bold text-slate-800 block">
+                    OpenBoard Studio
+                  </span>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 rotate-180 group-hover:-translate-x-1 transition-transform" />
+            </button>
+          </div>
+
+          {/* Multi-Page Navigation Links */}
+          <nav className="p-3 flex lg:flex-col gap-1.5 overflow-x-auto">
+            {[
+              {
+                id: 'overview',
+                label: 'الرئيسية والملخص',
+                icon: LayoutDashboard,
+                badge: null
+              },
+              {
+                id: 'quizzes',
+                label: 'صفحة الاختبارات',
+                icon: BookOpen,
+                badge: quizzes.length
+              },
+              {
+                id: 'questions',
+                label: 'صفحة بنك الأسئلة',
+                icon: HelpCircle,
+                badge: questions.length
+              },
+              {
+                id: 'submissions',
+                label: 'صفحة نتائج الطلاب',
+                icon: Users,
+                badge: submissions.length
+              },
+              {
+                id: 'settings',
+                label: 'الإعدادات والسحابة',
+                icon: Settings,
+                badge: null
+              }
+            ].map(item => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              return (
+                <button
+                  key={item.id}
+                  onClick={() => setActiveTab(item.id as typeof activeTab)}
+                  className={`px-4 py-3 rounded-2xl text-xs sm:text-sm font-black transition flex items-center justify-between gap-3 cursor-pointer shrink-0 ${
+                    isActive
+                      ? 'bg-white text-[#1777c5] shadow-md'
+                      : 'text-white/90 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <Icon className={`w-4 h-4 ${isActive ? 'text-[#1777c5]' : 'text-amber-300'}`} />
+                    <span className="whitespace-nowrap">{item.label}</span>
+                  </div>
+                  {item.badge !== null && (
+                    <span
+                      className={`text-[11px] px-2 py-0.5 rounded-lg font-bold tabular-nums ${
+                        isActive
+                          ? 'bg-blue-50 text-[#1777c5]'
+                          : 'bg-white/15 text-white'
+                      }`}
+                    >
+                      {item.badge}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Tabs switcher */}
-        <nav className="flex items-center gap-1 sm:gap-2 bg-white/15 p-1 rounded-2xl border border-white/25">
-          <button
-            onClick={() => setActiveTab('quizzes')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'quizzes' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-white hover:bg-white/10'
-            }`}
-          >
-            <BookOpen className="w-4 h-4" />
-            <span>الاختبارات ({quizzes.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('questions')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'questions' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-white hover:bg-white/10'
-            }`}
-          >
-            <HelpCircle className="w-4 h-4" />
-            <span>بنك الأسئلة ({questions.length})</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('submissions')}
-            className={`px-3.5 py-1.5 rounded-xl text-xs sm:text-sm font-black transition flex items-center gap-1.5 cursor-pointer ${
-              activeTab === 'submissions' ? 'bg-amber-400 text-slate-950 shadow-md' : 'text-white hover:bg-white/10'
-            }`}
-          >
-            <Users className="w-4 h-4" />
-            <span>نتائج الطلاب ({submissions.length})</span>
-          </button>
-        </nav>
-
-        {/* Right Actions */}
-        <div className="flex items-center gap-2">
-          {/* Cloud Database Sync Status */}
-          <button
-            onClick={() => setShowCloudSyncModal(true)}
-            className="flex items-center gap-1.5 bg-white/20 hover:bg-white/30 text-white border border-white/30 px-3 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer shadow-sm"
-            title="الربط السحابي ومزامنة الأجهزة"
-          >
-            <Cloud className="w-3.5 h-3.5 text-amber-300" />
-            <span className="hidden sm:inline">الربط السحابي</span>
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          </button>
-
-          {/* Change Password Button */}
-          <button
-            onClick={() => {
-              setChangePasswordError('');
-              setCurrentPasswordInput('');
-              setNewPasswordInput('');
-              setConfirmPasswordInput('');
-              setShowChangePasswordModal(true);
-            }}
-            className="flex items-center gap-1.5 bg-white/20 hover:bg-white/30 text-white border border-white/30 px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer"
-            title="تغيير كلمة مرور المعلم"
-          >
-            <KeyRound className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">تغيير كلمة المرور</span>
-          </button>
-
+        {/* Bottom Sidebar Footer Actions */}
+        <div className="hidden lg:flex flex-col gap-2 p-4 border-t border-white/15 bg-black/10">
           <button
             onClick={onBackToPortal}
-            className="hidden md:flex items-center gap-1 bg-white/20 hover:bg-white/30 text-white border border-white/30 px-3.5 py-1.5 rounded-xl text-xs font-bold transition cursor-pointer"
+            className="w-full py-2.5 px-3.5 bg-white/15 hover:bg-white/25 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
           >
-            <ExternalLink className="w-3.5 h-3.5" />
-            <span>معاينة صفحة الطالب</span>
+            <ExternalLink className="w-3.5 h-3.5 text-amber-300" />
+            <span>الانتقال لبوابة الطالب</span>
           </button>
 
           <button
             onClick={handleLogout}
-            title="تسجيل الخروج"
-            className="p-2 bg-white/15 hover:bg-rose-500 text-white rounded-xl transition border border-white/25 cursor-pointer"
+            className="w-full py-2.5 px-3.5 bg-rose-500/20 hover:bg-rose-500 text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-2 cursor-pointer"
           >
-            <LogOut className="w-4 h-4" />
+            <LogOut className="w-3.5 h-3.5" />
+            <span>تسجيل الخروج</span>
           </button>
         </div>
-      </header>
+      </aside>
 
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8">
-        
-        {/* ==================================================== */}
-        {/* TAB 1: QUIZZES MANAGEMENT                            */}
-        {/* ==================================================== */}
-        {activeTab === 'quizzes' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
-                  إدارة الاختبارات ومشاركة الروابط
-                </h1>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  تحكم بأسئلة الاختبار، التعديل المباشر، ومتابعة ورصد نتائج الطلاب
-                </p>
-              </div>
-
-              <div className="flex items-center gap-2.5 flex-wrap">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUploadQuizJsonText('');
-                    setUploadQuizParsedList([]);
-                    setUploadQuizError('');
-                    setShowQuizJsonModal(true);
-                  }}
-                  className="px-4 py-2.5 bg-white hover:bg-blue-50 text-[#1777c5] font-black rounded-xl text-xs sm:text-sm border-2 border-blue-200 hover:border-blue-300 transition flex items-center gap-2 shadow-xs cursor-pointer font-['Cairo',sans-serif]"
-                  title="استيراد أو إضافة اختبارات بصيغة JSON"
-                >
-                  <FileCode className="w-4 h-4 text-[#1777c5]" />
-                  <span>إضافة اختبار عبر JSON</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleOpenCreateQuiz}
-                  className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>إنشاء اختبار جديد</span>
-                </button>
-              </div>
+      {/* ==================================================== */}
+      {/* MAIN PAGE VIEWPORT                                   */}
+      {/* ==================================================== */}
+      <div className="flex-1 flex flex-col min-w-0">
+        {/* Contextual Page Header Bar */}
+        <header className="bg-white border-b border-slate-200 px-5 sm:px-8 py-4 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-2xs">
+          <div>
+            <div className="flex items-center gap-2 text-[11px] font-bold text-[#1777c5] mb-0.5">
+              <span>لوحة المعلم</span>
+              <span>/</span>
+              <span>{pageTitleMap[activeTab].title}</span>
             </div>
-
-            {/* Quizzes List */}
-            {quizzes.length === 0 ? (
-              <div className="bg-white border-2 border-slate-200 rounded-3xl p-12 text-center shadow-sm">
-                <BookOpen className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-                <h3 className="text-lg font-bold text-slate-800 mb-1">لا توجد اختبارات مضافة حالياً</h3>
-                <p className="text-xs text-slate-500 mb-5">ابدأ بإنشاء اختبار وتحديد الأسئلة أو قم باستيراد اختبار جاهز بصيغة JSON</p>
-                <div className="flex items-center justify-center gap-3 flex-wrap">
-                  <button
-                    onClick={handleOpenCreateQuiz}
-                    className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs cursor-pointer shadow-sm font-['Cairo',sans-serif]"
-                  >
-                    إنشاء اختبارك الأول
-                  </button>
-                  <button
-                    onClick={() => {
-                      setUploadQuizJsonText('');
-                      setUploadQuizParsedList([]);
-                      setUploadQuizError('');
-                      setShowQuizJsonModal(true);
-                    }}
-                    className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-[#1777c5] border border-blue-200 font-bold rounded-xl text-xs cursor-pointer shadow-sm flex items-center gap-1.5 font-['Cairo',sans-serif]"
-                  >
-                    <FileCode className="w-4 h-4" />
-                    <span>إضافة اختبار عبر JSON</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {quizzes.map(quiz => {
-                  const quizSubmissions = submissions.filter(s => s.quizId === quiz.id);
-                  const isResultsVisible = quiz.resultsReleased || quiz.showResultsImmediately;
-
-                  return (
-                    <div
-                      key={quiz.id}
-                      className="bg-white border-2 border-slate-200 hover:border-blue-500 rounded-3xl p-6 transition flex flex-col justify-between shadow-sm hover:shadow-md relative overflow-hidden group"
-                    >
-                      <div className="space-y-4">
-                        {/* Status bar */}
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs bg-blue-50 text-blue-700 border border-blue-200 px-2.5 py-1 rounded-lg font-bold">
-                            {quiz.questionIds.length} أسئلة
-                          </span>
-
-                          <div className="flex items-center gap-1.5 flex-wrap justify-end">
-                            {quiz.showAnswerImmediatelyOnSelect && (
-                              <span className="bg-emerald-50 text-emerald-800 border border-emerald-300 text-[11px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1">
-                                <Sparkles className="w-3 h-3 text-emerald-600" />
-                                تدريب فوري
-                              </span>
-                            )}
-                            {quiz.password && (
-                              <span className="bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold px-2 py-0.5 rounded-lg flex items-center gap-1">
-                                <Lock className="w-3 h-3 text-amber-600" />
-                                محمي
-                              </span>
-                            )}
-                            <span className="bg-slate-100 text-slate-700 text-[11px] font-semibold px-2 py-0.5 rounded-lg">
-                              {quiz.maxAttempts > 0 ? `${quiz.maxAttempts} محاولات` : 'مفتوح'}
-                            </span>
-                          </div>
-                        </div>
-
-                        {/* Title & Desc */}
-                        <div>
-                          <h3 className="text-lg font-black text-slate-900 font-['Cairo',sans-serif] group-hover:text-blue-700 transition">
-                            {quiz.title}
-                          </h3>
-                          {quiz.description && (
-                            <p className="text-xs text-slate-500 mt-1 line-clamp-2">
-                              {quiz.description}
-                            </p>
-                          )}
-                        </div>
-
-                        {/* Two Key Action Buttons Requested by User: Edit & View Results */}
-                        <div className="grid grid-cols-2 gap-2 pt-1">
-                          {/* Button 1: Edit Quiz (تعديل الاختبار) */}
-                          <button
-                            onClick={() => handleOpenEditQuiz(quiz)}
-                            className="w-full py-2 px-3 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-                          >
-                            <Pencil className="w-3.5 h-3.5 text-blue-600" />
-                            <span>تعديل الاختبار</span>
-                          </button>
-
-                          {/* Button 2: View Results for this Quiz (عرض نتائج الاختبار) */}
-                          <button
-                            onClick={() => handleViewQuizResults(quiz.id)}
-                            className="w-full py-2 px-3 bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
-                          >
-                            <BarChart2 className="w-3.5 h-3.5 text-amber-700" />
-                            <span>عرض النتائج ({quizSubmissions.length})</span>
-                          </button>
-                        </div>
-
-                        {/* Results Visibility Toggle Button (Teacher Control) */}
-                        <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex items-center justify-between">
-                          <div className="text-right">
-                            <span className="block text-xs font-bold text-slate-800">إظهار النتائج للطلاب:</span>
-                            <span className={`text-[11px] font-bold ${isResultsVisible ? 'text-emerald-700' : 'text-amber-700'}`}>
-                              {isResultsVisible ? 'النتائج معلنة للطلاب' : 'النتائج محجوبة مؤقتاً'}
-                            </span>
-                          </div>
-
-                          <button
-                            onClick={() => handleToggleQuizResults(quiz)}
-                            className={`p-2 rounded-xl transition cursor-pointer ${
-                              isResultsVisible
-                                ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
-                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            }`}
-                            title={isResultsVisible ? 'اضغط لحجب النتيجة' : 'اضغط لإظهار النتيجة للطلاب الآن'}
-                          >
-                            {isResultsVisible ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
-                          </button>
-                        </div>
-                      </div>
-
-                      {/* Card Bottom Actions */}
-                      <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
-                        <button
-                          onClick={() => setShowShareModal(quiz)}
-                          className="flex-1 py-2 bg-[#1777c5] hover:bg-[#1361a2] text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                          <span>مشاركة الرابط</span>
-                        </button>
-
-                        <button
-                          onClick={() => onOpenQuizAsStudent(quiz.id)}
-                          className="p-2 bg-slate-100 hover:bg-blue-50 text-blue-700 rounded-xl transition border border-slate-200 cursor-pointer"
-                          title="تجربة الاختبار كطالب"
-                        >
-                          <ExternalLink className="w-4 h-4" />
-                        </button>
-
-                        <button
-                          onClick={() => handleDeleteQuiz(quiz.id)}
-                          className="p-2 bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl transition border border-slate-200 cursor-pointer"
-                          title="حذف الاختبار"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+            <h1 className="text-lg sm:text-2xl font-black text-slate-900">
+              {pageTitleMap[activeTab].title}
+            </h1>
+            <p className="text-xs text-slate-500 hidden sm:block">
+              {pageTitleMap[activeTab].subtitle}
+            </p>
           </div>
-        )}
 
-        {/* ==================================================== */}
-        {/* TAB 2: QUESTIONS BANK                                */}
-        {/* ==================================================== */}
-        {activeTab === 'questions' && (
-          <div className="space-y-6">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
-                  بنك الأسئلة المركزي
-                </h1>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  ارفع ملفات JSON بصيغة الأسئلة، أو أضف يدوياً مع التصنيفات والشروحات
-                </p>
-              </div>
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={loadAllData}
+              disabled={loading}
+              className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+              title="تحديث وتحميل الاختبارات والأسئلة"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin text-[#1777c5]' : ''}`} />
+              <span className="hidden sm:inline">{loading ? 'جارٍ التحميل...' : 'تحديث البيانات'}</span>
+            </button>
 
-              {/* Action Buttons */}
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  onClick={() => setShowUploadModal(true)}
-                  className="px-4 py-2.5 bg-[#1777c5] hover:bg-[#1361a2] text-white font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <Upload className="w-4 h-4" />
-                  <span>رفع ملف JSON</span>
-                </button>
+            <button
+              type="button"
+              onClick={() => setShowCloudSyncModal(true)}
+              className="px-3.5 py-2 bg-blue-50 hover:bg-blue-100 text-[#1777c5] border border-blue-200 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
+            >
+              <Cloud className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">الربط السحابي</span>
+            </button>
+          </div>
+        </header>
 
-                <button
-                  onClick={handleDownloadSampleJson}
-                  className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border-2 border-slate-200 font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-sm cursor-pointer"
-                >
-                  <Download className="w-4 h-4 text-blue-600" />
-                  <span>تحميل نموذج JSON</span>
-                </button>
-
-                <button
-                  onClick={handleOpenAddQuestion}
-                  className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-md cursor-pointer font-['Cairo',sans-serif]"
-                >
-                  <Plus className="w-4 h-4" />
-                  <span>إضافة سؤال يدوي</span>
-                </button>
-
-                {questions.length > 0 && (
-                  <button
-                    onClick={handleClearAllQuestions}
-                    className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                    title="حذف جميع الأسئلة من بنك الأسئلة"
-                  >
-                    <Trash2 className="w-4 h-4 text-rose-600" />
-                    <span>حذف جميع الأسئلة ({questions.length})</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Search & Filter Bar */}
-            <div className="bg-white rounded-2xl p-4 border-2 border-slate-200 flex flex-col sm:flex-row gap-3 items-center justify-between shadow-sm">
-              <div className="relative w-full sm:w-80">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="ابحث في نص السؤال أو العنوان..."
-                  className="w-full px-4 py-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-600 font-medium"
-                />
-                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
-              </div>
-
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <span className="text-xs font-bold text-slate-600">التصنيف:</span>
-                <select
-                  value={selectedTypeFilter}
-                  onChange={e => setSelectedTypeFilter(e.target.value)}
-                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-bold focus:outline-none focus:border-blue-600"
-                >
-                  <option value="all">جميع الأسئلة ({questions.length})</option>
-                  <option value="verbal_analogy">تناظر لفظي</option>
-                  <option value="sentence_completion">إكمال الجمل</option>
-                  <option value="contextual_error">الخطأ السياقي</option>
-                  <option value="reading_comprehension">استيعاب المقروء</option>
-                  <option value="quantitative">كمي وحساب</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Questions Table / List */}
-            <div className="space-y-4">
-              {filteredQuestions.map((q, idx) => (
-                <div
-                  key={q.id}
-                  className="bg-white border-2 border-slate-200 hover:border-slate-300 rounded-2xl p-5 transition space-y-3 shadow-sm"
-                >
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="flex items-center gap-3">
-                      <span className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 text-xs font-black flex items-center justify-center border border-blue-200">
-                        {idx + 1}
-                      </span>
-                      <span className="text-xs font-bold px-2.5 py-1 rounded-lg bg-blue-50 text-blue-800 border border-blue-200">
-                        {q.question_type === 'verbal_analogy' ? 'تناظر لفظي' :
-                         q.question_type === 'sentence_completion' ? 'إكمال الجمل' :
-                         q.question_type === 'contextual_error' ? 'الخطأ السياقي' :
-                         q.question_type === 'reading_comprehension' ? 'استيعاب المقروء' :
-                         q.question_type === 'quantitative' ? 'كمي' : q.question_type}
-                      </span>
-                      <h3 className="font-bold text-slate-900 text-sm">{q.title}</h3>
+        {/* Page Body */}
+        <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8">
+          {/* Global Initial Loader if everything is loading for the first time */}
+          {loading && quizzes.length === 0 && questions.length === 0 ? (
+            <AppLoader
+              title="جارٍ تحميل الاختبارات وبنك الأسئلة..."
+              subtitle="يتم الآن جلب الاختبارات، قطع استيعاب المقروء، وسجلات الطلاب"
+            />
+          ) : (
+            <>
+              {/* ==================================================== */}
+              {/* PAGE 0: OVERVIEW HUB                                 */}
+              {/* ==================================================== */}
+              {activeTab === 'overview' && (
+                <div className="space-y-8">
+                  {/* Hero Banner for OpenBoard Smartboard */}
+                  <div className="bg-gradient-to-l from-[#1777c5] via-[#1361a2] to-slate-900 rounded-3xl p-6 sm:p-8 text-white shadow-lg flex flex-col lg:flex-row items-start lg:items-center justify-between gap-6 border border-blue-400/30">
+                    <div className="space-y-2 max-w-2xl">
+                      <div className="inline-flex items-center gap-2 bg-amber-400 text-slate-950 px-3 py-1 rounded-xl text-xs font-black">
+                        <MonitorPlay className="w-4 h-4" />
+                        <span>ميزة العرض والشرح التفاعلي — OpenBoard</span>
+                      </div>
+                      <h2 className="text-2xl sm:text-3xl font-black leading-snug">
+                        افتح أي اختبار على السبورة التفاعلية الذكية واشرح لطلابك بتنظيم احترافي
+                      </h2>
+                      <p className="text-xs sm:text-sm text-blue-100 leading-relaxed">
+                        تصميم مطابق لهوية &quot;قدراتك&quot;، حيث تظهر قطعة الاستيعاب في الجهة اليمنى والسؤال والخيارات في الجهة اليسرى، مع كامل أدوات القلم، التظليل، الليزر، الأسهم، المسطرة، وإظهار الحل النموذجي.
+                      </p>
                     </div>
 
-                    <div className="flex items-center gap-1">
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full lg:w-auto shrink-0">
                       <button
-                        onClick={() => handleOpenEditQuestion(q)}
-                        className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
-                        title="تعديل السؤال"
+                        type="button"
+                        onClick={() => {
+                          setOpenBoardQuizId(quizzes[0]?.id || null);
+                          setShowOpenBoard(true);
+                        }}
+                        className="px-6 py-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-2xl text-sm shadow-xl flex items-center justify-center gap-2.5 cursor-pointer transition"
                       >
-                        <Pencil className="w-4 h-4" />
-                      </button>
-
-                      <button
-                        onClick={() => handleDeleteQuestion(q.id)}
-                        className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
-                        title="حذف السؤال"
-                      >
-                        <Trash2 className="w-4 h-4" />
+                        <MonitorPlay className="w-5 h-5" />
+                        <span>تشغيل السبورة التفاعلية (OpenBoard)</span>
                       </button>
                     </div>
                   </div>
 
-                  {/* Stem */}
-                  <p className="text-base font-bold text-slate-900 pr-11 leading-relaxed">
-                    {q.content}
-                  </p>
-
-                  {/* Options */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pr-11 pt-1">
-                    {q.options.map((opt, optI) => {
-                      const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
-                      const cleanText = cleanOptionText(opt);
-                      const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                      const letter = letters[optI] || `${optI + 1}`;
-
-                      return (
-                        <div
-                          key={optI}
-                          className={`p-2.5 rounded-xl text-xs font-bold border ${
-                            isCorrect
-                              ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
-                              : 'bg-slate-50 border-slate-200 text-slate-700'
-                          }`}
-                        >
-                          <span className="text-slate-400 ml-1.5">{letter}.</span>
-                          <span>{cleanText}</span>
-                          {isCorrect && <span className="text-emerald-600 mr-1">✓</span>}
+                  {/* KPI Summary Row */}
+                  <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div
+                      onClick={() => setActiveTab('quizzes')}
+                      className="bg-white border border-slate-200 hover:border-blue-400 rounded-3xl p-5 shadow-2xs cursor-pointer transition group"
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-bold text-slate-500">إجمالي الاختبارات</span>
+                        <div className="w-9 h-9 rounded-xl bg-blue-50 text-[#1777c5] flex items-center justify-center">
+                          <BookOpen className="w-4 h-4" />
                         </div>
-                      );
-                    })}
+                      </div>
+                      <span className="text-3xl font-black text-slate-900 tabular-nums">{quizzes.length}</span>
+                      <span className="block text-[11px] font-bold text-[#1777c5] mt-2 group-hover:underline">
+                        فتح صفحة الاختبارات ←
+                      </span>
+                    </div>
+
+                    <div
+                      onClick={() => setActiveTab('questions')}
+                      className="bg-white border border-slate-200 hover:border-amber-400 rounded-3xl p-5 shadow-2xs cursor-pointer transition group"
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-bold text-slate-500">أسئلة البنك والقطع</span>
+                        <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                          <HelpCircle className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <span className="text-3xl font-black text-slate-900 tabular-nums">{questions.length}</span>
+                      <span className="block text-[11px] font-bold text-amber-700 mt-2 group-hover:underline">
+                        فتح بنك الأسئلة ←
+                      </span>
+                    </div>
+
+                    <div
+                      onClick={() => setActiveTab('submissions')}
+                      className="bg-white border border-slate-200 hover:border-emerald-400 rounded-3xl p-5 shadow-2xs cursor-pointer transition group"
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-bold text-slate-500">تسليمات الطلاب</span>
+                        <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
+                          <Users className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <span className="text-3xl font-black text-slate-900 tabular-nums">{totalSubmissions}</span>
+                      <span className="block text-[11px] font-bold text-emerald-700 mt-2 group-hover:underline">
+                        استعراض النتائج ←
+                      </span>
+                    </div>
+
+                    <div
+                      onClick={() => setActiveTab('submissions')}
+                      className="bg-white border border-slate-200 hover:border-purple-400 rounded-3xl p-5 shadow-2xs cursor-pointer transition group"
+                    >
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-xs font-bold text-slate-500">متوسط الدرجات العام</span>
+                        <div className="w-9 h-9 rounded-xl bg-purple-50 text-purple-600 flex items-center justify-center">
+                          <Award className="w-4 h-4" />
+                        </div>
+                      </div>
+                      <span className="text-3xl font-black text-amber-600 tabular-nums">%{avgScore}</span>
+                      <span className="block text-[11px] font-bold text-purple-700 mt-2 group-hover:underline">
+                        نسبة النجاح %{passRate}
+                      </span>
+                    </div>
                   </div>
 
-                  {/* Explanation if present */}
-                  {q.explanation && (
-                    <div className="pr-11 text-xs text-amber-900 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
-                      <span className="font-black">الشرح: </span>
-                      {q.explanation}
+                  {/* Quick Quizzes List for Direct OpenBoard Launch */}
+                  <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <div>
+                        <h3 className="text-lg font-black text-slate-900">
+                          الاختبارات الجاهزة للعرض على السبورة (OpenBoard)
+                        </h3>
+                        <p className="text-xs text-slate-500">
+                          اختر أي اختبار لفتحه فوراً في السبورة التفاعلية أو لتعديله
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('quizzes')}
+                        className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-800 rounded-xl text-xs font-bold cursor-pointer transition"
+                      >
+                        عرض وإدارة كل الاختبارات ({quizzes.length})
+                      </button>
+                    </div>
+
+                    {loading ? (
+                      <QuizzesSkeletonGrid count={2} />
+                    ) : (
+                      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {quizzes.slice(0, 6).map(quiz => (
+                          <div
+                            key={quiz.id}
+                            className="p-4 rounded-2xl border border-slate-200 hover:border-blue-400 bg-slate-50/60 flex flex-col justify-between gap-4 transition"
+                          >
+                            <div>
+                              <div className="flex items-center justify-between gap-2 mb-1.5">
+                                <span className="text-xs font-bold text-[#1777c5]">
+                                  {quiz.questionIds.length} سؤال
+                                </span>
+                                <span className="text-[11px] text-slate-500">
+                                  {quiz.timeLimitMinutes > 0 ? `${quiz.timeLimitMinutes} دقيقة` : 'وقت مفتوح'}
+                                </span>
+                              </div>
+                              <h4 className="font-black text-slate-900 text-sm">{quiz.title}</h4>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenBoardQuizId(quiz.id);
+                                  setShowOpenBoard(true);
+                                }}
+                                className="flex-1 py-2 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
+                              >
+                                <MonitorPlay className="w-3.5 h-3.5" />
+                                <span>فتح في OpenBoard</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditQuiz(quiz)}
+                                className="p-2 bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 rounded-xl cursor-pointer transition"
+                                title="تعديل الاختبار"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* ==================================================== */}
+              {/* PAGE 1: QUIZZES MANAGEMENT                           */}
+              {/* ==================================================== */}
+              {activeTab === 'quizzes' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs">
+                    <div>
+                      <h2 className="text-lg font-black text-slate-900">
+                        قائمة الاختبارات المنشورة ({quizzes.length})
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        يمكنك فتح أي اختبار في شاشة الشرح التفاعلية OpenBoard أو مشاركته مع الطلاب
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2.5 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setUploadQuizJsonText('');
+                          setUploadQuizParsedList([]);
+                          setUploadQuizError('');
+                          setShowQuizJsonModal(true);
+                        }}
+                        className="px-4 py-2.5 bg-white hover:bg-blue-50 text-[#1777c5] font-black rounded-xl text-xs sm:text-sm border-2 border-blue-200 hover:border-blue-300 transition flex items-center gap-2 shadow-xs cursor-pointer"
+                      >
+                        <FileCode className="w-4 h-4 text-[#1777c5]" />
+                        <span>إضافة اختبار عبر JSON</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenCreateQuiz}
+                        className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-md cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>إنشاء اختبار جديد</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {loading ? (
+                    <QuizzesSkeletonGrid count={4} />
+                  ) : quizzes.length === 0 ? (
+                    <div className="bg-white border-2 border-slate-200 rounded-3xl p-12 text-center shadow-sm">
+                      <BookOpen className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+                      <h3 className="text-lg font-bold text-slate-800 mb-1">لا توجد اختبارات مضافة حالياً</h3>
+                      <p className="text-xs text-slate-500 mb-5">ابدأ بإنشاء اختبار وتحديد الأسئلة أو قم باستيراد اختبار جاهز بصيغة JSON</p>
+                      <div className="flex items-center justify-center gap-3 flex-wrap">
+                        <button
+                          onClick={handleOpenCreateQuiz}
+                          className="px-5 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs cursor-pointer shadow-sm"
+                        >
+                          إنشاء اختبارك الأول
+                        </button>
+                        <button
+                          onClick={() => {
+                            setUploadQuizJsonText('');
+                            setUploadQuizParsedList([]);
+                            setUploadQuizError('');
+                            setShowQuizJsonModal(true);
+                          }}
+                          className="px-4 py-2.5 bg-blue-50 hover:bg-blue-100 text-[#1777c5] border border-blue-200 font-bold rounded-xl text-xs cursor-pointer shadow-sm flex items-center gap-1.5"
+                        >
+                          <FileCode className="w-4 h-4" />
+                          <span>إضافة اختبار عبر JSON</span>
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+                      {quizzes.map(quiz => {
+                        const quizSubmissions = submissions.filter(s => s.quizId === quiz.id);
+                        const isResultsVisible = quiz.resultsReleased || quiz.showResultsImmediately;
+
+                        return (
+                          <div
+                            key={quiz.id}
+                            className="bg-white border-2 border-slate-200 hover:border-blue-500 rounded-3xl p-6 transition flex flex-col justify-between shadow-sm hover:shadow-md relative overflow-hidden group"
+                          >
+                            <div className="space-y-4">
+                              {/* Status line */}
+                              <div className="flex items-center justify-between text-xs text-slate-500 font-bold">
+                                <span className="text-[#1777c5] font-black">
+                                  {quiz.questionIds.length} أسئلة
+                                </span>
+                                <div className="flex items-center gap-2">
+                                  {quiz.showAnswerImmediatelyOnSelect && (
+                                    <span className="text-emerald-700">تدريب فوري</span>
+                                  )}
+                                  {quiz.password && (
+                                    <span className="text-amber-700 flex items-center gap-0.5">
+                                      <Lock className="w-3 h-3" /> محمي
+                                    </span>
+                                  )}
+                                  <span>·</span>
+                                  <span>{quiz.maxAttempts > 0 ? `${quiz.maxAttempts} محاولات` : 'مفتوح'}</span>
+                                </div>
+                              </div>
+
+                              {/* Title & Desc */}
+                              <div>
+                                <h3 className="text-lg font-black text-slate-900 group-hover:text-blue-700 transition">
+                                  {quiz.title}
+                                </h3>
+                                {quiz.description && (
+                                  <p className="text-xs text-slate-500 mt-1 line-clamp-2">
+                                    {quiz.description}
+                                  </p>
+                                )}
+                              </div>
+
+                              {/* Primary OpenBoard Launch Button */}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setOpenBoardQuizId(quiz.id);
+                                  setShowOpenBoard(true);
+                                }}
+                                className="w-full py-2.5 px-4 bg-gradient-to-l from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
+                              >
+                                <MonitorPlay className="w-4 h-4 text-slate-950" />
+                                <span>فتح في السبورة التفاعلية (OpenBoard)</span>
+                              </button>
+
+                              {/* Edit & View Results */}
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  onClick={() => handleOpenEditQuiz(quiz)}
+                                  className="w-full py-2 px-3 bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <Pencil className="w-3.5 h-3.5 text-blue-600" />
+                                  <span>تعديل الاختبار</span>
+                                </button>
+
+                                <button
+                                  onClick={() => handleViewQuizResults(quiz.id)}
+                                  className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-200 rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                                >
+                                  <BarChart2 className="w-3.5 h-3.5 text-slate-700" />
+                                  <span>النتائج ({quizSubmissions.length})</span>
+                                </button>
+                              </div>
+
+                              {/* Results Visibility Toggle */}
+                              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3 flex items-center justify-between">
+                                <div className="text-right">
+                                  <span className="block text-xs font-bold text-slate-800">إظهار النتائج للطلاب:</span>
+                                  <span className={`text-[11px] font-bold ${isResultsVisible ? 'text-emerald-700' : 'text-amber-700'}`}>
+                                    {isResultsVisible ? 'النتائج معلنة للطلاب' : 'النتائج محجوبة مؤقتاً'}
+                                  </span>
+                                </div>
+
+                                <button
+                                  onClick={() => handleToggleQuizResults(quiz)}
+                                  className={`p-2 rounded-xl transition cursor-pointer ${
+                                    isResultsVisible
+                                      ? 'bg-emerald-100 text-emerald-800 border border-emerald-300 hover:bg-emerald-200'
+                                      : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                                  }`}
+                                >
+                                  {isResultsVisible ? <Eye className="w-5 h-5" /> : <EyeOff className="w-5 h-5" />}
+                                </button>
+                              </div>
+                            </div>
+
+                            {/* Card Bottom Actions */}
+                            <div className="pt-4 mt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+                              <button
+                                onClick={() => setShowShareModal(quiz)}
+                                className="flex-1 py-2 bg-[#1777c5] hover:bg-[#1361a2] text-white rounded-xl text-xs font-bold transition flex items-center justify-center gap-1.5 shadow-sm cursor-pointer"
+                              >
+                                <Share2 className="w-3.5 h-3.5" />
+                                <span>مشاركة الرابط</span>
+                              </button>
+
+                              <button
+                                onClick={() => onOpenQuizAsStudent(quiz.id)}
+                                className="p-2 bg-slate-100 hover:bg-blue-50 text-blue-700 rounded-xl transition border border-slate-200 cursor-pointer"
+                                title="تجربة الاختبار كطالب"
+                              >
+                                <ExternalLink className="w-4 h-4" />
+                              </button>
+
+                              <button
+                                onClick={() => handleDeleteQuiz(quiz.id)}
+                                className="p-2 bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-xl transition border border-slate-200 cursor-pointer"
+                                title="حذف الاختبار"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
-              ))}
-            </div>
-          </div>
-        )}
+              )}
 
-        {/* ==================================================== */}
-        {/* TAB 3: SUBMISSIONS & ANALYTICS                       */}
-        {/* ==================================================== */}
-        {activeTab === 'submissions' && (
-          <div className="space-y-6">
-            <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-              <div>
-                <h1 className="text-2xl font-black text-slate-900 font-['Cairo',sans-serif]">
-                  نتائج وتحليلات أداء الطلاب
-                </h1>
-                <p className="text-xs text-slate-600 mt-0.5">
-                  استعرض تسليمات الطلاب فورياً، ورقة الإجابة، وتحكم بإظهار أو إعادة المحاولات
-                </p>
-              </div>
+              {/* ==================================================== */}
+              {/* PAGE 2: QUESTIONS BANK                               */}
+              {/* ==================================================== */}
+              {activeTab === 'questions' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs">
+                    <div>
+                      <h2 className="text-lg font-black text-slate-900">
+                        إدارة بنك الأسئلة والقطع ({questions.length})
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        ارفع ملفات JSON بصيغة الأسئلة أو أضف يدوياً مع التصنيفات والشروحات
+                      </p>
+                    </div>
 
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={loadAllData}
-                  className="px-3.5 py-2 bg-white hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 border border-slate-200 shadow-sm cursor-pointer"
-                >
-                  <RefreshCw className="w-3.5 h-3.5" />
-                  <span>تحديث</span>
-                </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => setShowUploadModal(true)}
+                        className="px-4 py-2.5 bg-[#1777c5] hover:bg-[#1361a2] text-white font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-sm cursor-pointer"
+                      >
+                        <Upload className="w-4 h-4" />
+                        <span>رفع ملف JSON</span>
+                      </button>
 
-                <button
-                  onClick={handleExportCsv}
-                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  <span>تصدير Excel / CSV</span>
-                </button>
-              </div>
-            </div>
+                      <button
+                        onClick={handleDownloadSampleJson}
+                        className="px-4 py-2.5 bg-white hover:bg-slate-50 text-slate-700 border-2 border-slate-200 font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-sm cursor-pointer"
+                      >
+                        <Download className="w-4 h-4 text-blue-600" />
+                        <span>تحميل نموذج JSON</span>
+                      </button>
 
-            {/* Quick Analytics Cards */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-              <div className="bg-white border-2 border-slate-200 rounded-2xl p-4 shadow-sm">
-                <span className="text-slate-500 text-xs font-bold block mb-1">إجمالي التسليمات</span>
-                <span className="text-3xl font-black text-slate-900 font-['Cairo',sans-serif]">{totalSubmissions}</span>
-              </div>
+                      <button
+                        onClick={handleOpenAddQuestion}
+                        className="px-4 py-2.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs sm:text-sm transition flex items-center gap-2 shadow-md cursor-pointer"
+                      >
+                        <Plus className="w-4 h-4" />
+                        <span>إضافة سؤال يدوي</span>
+                      </button>
 
-              <div className="bg-white border-2 border-slate-200 rounded-2xl p-4 shadow-sm">
-                <span className="text-slate-500 text-xs font-bold block mb-1">متوسط الدرجات</span>
-                <span className="text-3xl font-black text-amber-600 font-['Cairo',sans-serif]">%{avgScore}</span>
-              </div>
+                      {questions.length > 0 && (
+                        <button
+                          onClick={handleClearAllQuestions}
+                          className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 font-bold rounded-xl text-xs sm:text-sm transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                        >
+                          <Trash2 className="w-4 h-4 text-rose-600" />
+                          <span>حذف الكل ({questions.length})</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
 
-              <div className="bg-white border-2 border-slate-200 rounded-2xl p-4 shadow-sm">
-                <span className="text-slate-500 text-xs font-bold block mb-1">نسبة النجاح (+60%)</span>
-                <span className="text-3xl font-black text-emerald-600 font-['Cairo',sans-serif]">%{passRate}</span>
-              </div>
+                  {/* Search & Filter Bar */}
+                  <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col sm:flex-row gap-3 items-center justify-between shadow-2xs">
+                    <div className="relative w-full sm:w-80">
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={e => setSearchQuery(e.target.value)}
+                        placeholder="ابحث في نص السؤال أو العنوان..."
+                        className="w-full px-4 py-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-600 font-medium"
+                      />
+                      <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
+                    </div>
 
-              <div className="bg-white border-2 border-slate-200 rounded-2xl p-4 shadow-sm">
-                <span className="text-slate-500 text-xs font-bold block mb-1">عدد الاختبارات</span>
-                <span className="text-3xl font-black text-blue-600 font-['Cairo',sans-serif]">{quizzes.length}</span>
-              </div>
-            </div>
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                      <span className="text-xs font-bold text-slate-600">التصنيف:</span>
+                      <select
+                        value={selectedTypeFilter}
+                        onChange={e => setSelectedTypeFilter(e.target.value)}
+                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-bold focus:outline-none focus:border-blue-600"
+                      >
+                        <option value="all">جميع الأسئلة ({questions.length})</option>
+                        <option value="verbal_analogy">تناظر لفظي</option>
+                        <option value="sentence_completion">إكمال الجمل</option>
+                        <option value="contextual_error">الخطأ السياقي</option>
+                        <option value="reading_comprehension">استيعاب المقروء</option>
+                        <option value="quantitative">كمي وحساب</option>
+                      </select>
+                    </div>
+                  </div>
 
-            {/* Filter Bar */}
-            <div className="bg-white rounded-2xl p-4 border-2 border-slate-200 flex flex-col sm:flex-row gap-3 items-center justify-between shadow-sm">
-              <div className="relative w-full sm:w-80">
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
-                  placeholder="ابحث باسم الطالب..."
-                  className="w-full px-4 py-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-600 font-medium"
-                />
-                <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
-              </div>
-
-              <div className="flex items-center gap-2 w-full sm:w-auto">
-                <span className="text-xs font-bold text-slate-600">تصفية حسب الاختبار:</span>
-                <select
-                  value={selectedSubmissionQuizFilter}
-                  onChange={e => setSelectedSubmissionQuizFilter(e.target.value)}
-                  className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-bold focus:outline-none focus:border-blue-600"
-                >
-                  <option value="all">كل الاختبارات ({submissions.length} نتيجة)</option>
-                  {quizzes.map(q => {
-                    const count = submissions.filter(s => s.quizId === q.id).length;
-                    return (
-                      <option key={q.id} value={q.id}>{q.title} ({count} طالب)</option>
-                    );
-                  })}
-                </select>
-              </div>
-            </div>
-
-            {/* Submissions Table */}
-            {filteredSubmissions.length === 0 ? (
-              <div className="bg-white border-2 border-slate-200 rounded-3xl p-12 text-center shadow-sm">
-                <Users className="w-12 h-12 text-slate-400 mx-auto mb-3" />
-                <h3 className="text-lg font-bold text-slate-800 mb-1">لا توجد تسليمات لهذا الاختبار بعد</h3>
-                <p className="text-xs text-slate-500">شارك رابط الاختبار مع الطلاب لبدء تلقي الإجابات وتحليلها</p>
-              </div>
-            ) : (
-              <div className="bg-white border-2 border-slate-200 rounded-3xl overflow-hidden shadow-sm">
-                <div className="overflow-x-auto">
-                  <table className="w-full text-right text-xs">
-                    <thead className="bg-slate-50 text-slate-700 border-b border-slate-200 uppercase">
-                      <tr>
-                        <th className="p-4 font-bold">اسم الطالب</th>
-                        <th className="p-4 font-bold">الاختبار</th>
-                        <th className="p-4 font-bold text-center">الدرجة</th>
-                        <th className="p-4 font-bold text-center">النسبة</th>
-                        <th className="p-4 font-bold text-center">المحاولة</th>
-                        <th className="p-4 font-bold text-center">تاريخ التسليم</th>
-                        <th className="p-4 font-bold text-center">ظهور النتيجة للطالب</th>
-                        <th className="p-4 font-bold text-center">إجراءات</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {filteredSubmissions.map(sub => {
-                        const quiz = quizzes.find(q => q.id === sub.quizId);
-                        const isReleased = sub.releasedToStudent || quiz?.resultsReleased || quiz?.showResultsImmediately;
-
-                        return (
-                          <tr key={sub.id} className="hover:bg-slate-50/70 transition">
-                            <td className="p-4 font-bold text-slate-900 text-sm">
-                              {sub.studentName}
-                            </td>
-                            <td className="p-4 text-slate-700 font-semibold">
-                              {quiz?.title || sub.quizId}
-                            </td>
-                            <td className="p-4 text-center font-bold text-slate-800">
-                              {sub.score} / {sub.totalQuestions}
-                            </td>
-                            <td className="p-4 text-center">
-                              <span className={`px-2.5 py-1 rounded-full font-black text-xs ${
-                                sub.percentage >= 80 ? 'bg-emerald-100 text-emerald-800 border border-emerald-300' :
-                                sub.percentage >= 60 ? 'bg-amber-100 text-amber-800 border border-amber-300' :
-                                'bg-rose-100 text-rose-800 border border-rose-300'
-                              }`}>
-                                %{sub.percentage}
+                  {/* Questions List or Skeleton */}
+                  {loading ? (
+                    <QuestionsSkeletonList count={5} />
+                  ) : (
+                    <div className="space-y-4">
+                      {filteredQuestions.map((q, idx) => (
+                        <div
+                          key={q.id}
+                          className="bg-white border border-slate-200 hover:border-slate-300 rounded-2xl p-5 transition space-y-3 shadow-2xs"
+                        >
+                          <div className="flex items-start justify-between gap-4">
+                            <div className="flex items-center gap-3">
+                              <span className="w-8 h-8 rounded-lg bg-blue-50 text-blue-700 text-xs font-black flex items-center justify-center border border-blue-200 tabular-nums">
+                                {idx + 1}
                               </span>
-                            </td>
-                            <td className="p-4 text-center text-slate-600 font-bold">
-                              المحاولة {sub.attemptNumber}
-                            </td>
-                            <td className="p-4 text-center text-slate-500">
-                              {new Date(sub.submittedAt).toLocaleDateString('ar-SA')}
-                            </td>
-                            <td className="p-4 text-center">
+                              <span className="text-xs font-bold text-blue-800">
+                                {q.question_type === 'verbal_analogy' ? 'تناظر لفظي' :
+                                 q.question_type === 'sentence_completion' ? 'إكمال الجمل' :
+                                 q.question_type === 'contextual_error' ? 'الخطأ السياقي' :
+                                 q.question_type === 'reading_comprehension' ? 'استيعاب المقروء' :
+                                 q.question_type === 'quantitative' ? 'كمي' : q.question_type}
+                              </span>
+                              <span className="text-slate-300">·</span>
+                              <h3 className="font-bold text-slate-900 text-sm">{q.title}</h3>
+                            </div>
+
+                            <div className="flex items-center gap-1">
                               <button
-                                onClick={() => handleToggleSubmissionRelease(sub.id)}
-                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 mx-auto cursor-pointer ${
-                                  isReleased
-                                    ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
-                                    : 'bg-amber-100 text-amber-800 border border-amber-300'
-                                }`}
+                                onClick={() => handleOpenEditQuestion(q)}
+                                className="p-1.5 text-blue-600 hover:bg-blue-50 rounded-lg transition cursor-pointer"
+                                title="تعديل السؤال"
                               >
-                                {isReleased ? <Eye className="w-3.5 h-3.5 text-emerald-700" /> : <EyeOff className="w-3.5 h-3.5 text-amber-700" />}
-                                <span>{isReleased ? 'ظاهرة' : 'محجوبة (تفعيل)'}</span>
+                                <Pencil className="w-4 h-4" />
                               </button>
-                            </td>
-                            <td className="p-4 text-center">
-                              <div className="flex items-center justify-center gap-1.5">
-                                <button
-                                  onClick={() => setViewingSubmission(sub)}
-                                  className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg transition border border-blue-200 cursor-pointer"
-                                  title="عرض ورقة الإجابة"
+
+                              <button
+                                onClick={() => handleDeleteQuestion(q.id)}
+                                className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition cursor-pointer"
+                                title="حذف السؤال"
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </div>
+
+                          <p className="text-base font-bold text-slate-900 pr-11 leading-relaxed">
+                            {q.content}
+                          </p>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 pr-11 pt-1">
+                            {q.options.map((opt, optI) => {
+                              const isCorrect = (opt || '').trim() === (q.correct_answer || '').trim();
+                              const cleanText = cleanOptionText(opt);
+                              const letters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                              const letter = letters[optI] || `${optI + 1}`;
+
+                              return (
+                                <div
+                                  key={optI}
+                                  className={`p-2.5 rounded-xl text-xs font-bold border ${
+                                    isCorrect
+                                      ? 'bg-emerald-50 border-emerald-400 text-emerald-900'
+                                      : 'bg-slate-50 border-slate-200 text-slate-700'
+                                  }`}
                                 >
-                                  <FileText className="w-4 h-4" />
-                                </button>
-                                <button
-                                  onClick={() => handleDeleteSubmission(sub.id)}
-                                  className="p-1.5 bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-lg transition border border-slate-200 cursor-pointer"
-                                  title="إتاحة إعادة الاختبار للطالب"
-                                >
-                                  <RotateCcw className="w-4 h-4" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
+                                  <span className="text-slate-400 ml-1.5">{letter}.</span>
+                                  <span>{cleanText}</span>
+                                  {isCorrect && <span className="text-emerald-600 mr-1">✓</span>}
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {q.explanation && (
+                            <div className="pr-11 text-xs text-amber-900 bg-amber-50 p-2.5 rounded-xl border border-amber-200">
+                              <span className="font-black">الشرح: </span>
+                              {q.explanation}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-          </div>
-        )}
-      </main>
+              )}
+
+              {/* ==================================================== */}
+              {/* PAGE 3: SUBMISSIONS & ANALYTICS                      */}
+              {/* ==================================================== */}
+              {activeTab === 'submissions' && (
+                <div className="space-y-6">
+                  <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 bg-white p-5 rounded-3xl border border-slate-200 shadow-2xs">
+                    <div>
+                      <h2 className="text-lg font-black text-slate-900">
+                        سجل تسليمات الطلاب والتقارير ({filteredSubmissions.length})
+                      </h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        استعرض أوراق إجابات الطلاب وتحكم بإظهار النتيجة أو السماح بإعادة المحاولة
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={handleExportCsv}
+                        className="px-4 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition flex items-center gap-1.5 shadow-sm cursor-pointer"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>تصدير Excel / CSV</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Quick Analytics Cards */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                      <span className="text-slate-500 text-xs font-bold block mb-1">إجمالي التسليمات</span>
+                      <span className="text-3xl font-black text-slate-900 tabular-nums">{totalSubmissions}</span>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                      <span className="text-slate-500 text-xs font-bold block mb-1">متوسط الدرجات</span>
+                      <span className="text-3xl font-black text-amber-600 tabular-nums">%{avgScore}</span>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                      <span className="text-slate-500 text-xs font-bold block mb-1">نسبة النجاح (+60%)</span>
+                      <span className="text-3xl font-black text-emerald-600 tabular-nums">%{passRate}</span>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-2xs">
+                      <span className="text-slate-500 text-xs font-bold block mb-1">عدد الاختبارات</span>
+                      <span className="text-3xl font-black text-blue-600 tabular-nums">{quizzes.length}</span>
+                    </div>
+                  </div>
+
+                  {/* Filter Bar */}
+                  <div className="bg-white rounded-2xl p-4 border border-slate-200 flex flex-col sm:flex-row gap-3 items-center justify-between shadow-2xs">
+                    <div className="relative w-full sm:w-80">
+                      <input
+                        type="text"
+                        value={searchQuery}
+                        onChange={e => setSearchQuery(e.target.value)}
+                        placeholder="ابحث باسم الطالب..."
+                        className="w-full px-4 py-2.5 pr-10 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-900 focus:outline-none focus:border-blue-600 font-medium"
+                      />
+                      <Search className="w-4 h-4 text-slate-400 absolute right-3 top-3" />
+                    </div>
+
+                    <div className="flex items-center gap-2 w-full sm:w-auto">
+                      <span className="text-xs font-bold text-slate-600">تصفية حسب الاختبار:</span>
+                      <select
+                        value={selectedSubmissionQuizFilter}
+                        onChange={e => setSelectedSubmissionQuizFilter(e.target.value)}
+                        className="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 font-bold focus:outline-none focus:border-blue-600"
+                      >
+                        <option value="all">كل الاختبارات ({submissions.length} نتيجة)</option>
+                        {quizzes.map(q => {
+                          const count = submissions.filter(s => s.quizId === q.id).length;
+                          return (
+                            <option key={q.id} value={q.id}>{q.title} ({count} طالب)</option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Submissions Table */}
+                  {filteredSubmissions.length === 0 ? (
+                    <div className="bg-white border border-slate-200 rounded-3xl p-12 text-center shadow-2xs">
+                      <Users className="w-12 h-12 text-slate-400 mx-auto mb-3" />
+                      <h3 className="text-lg font-bold text-slate-800 mb-1">لا توجد تسليمات لهذا الاختبار بعد</h3>
+                      <p className="text-xs text-slate-500">شارك رابط الاختبار مع الطلاب لبدء تلقي الإجابات وتحليلها</p>
+                    </div>
+                  ) : (
+                    <div className="bg-white border border-slate-200 rounded-3xl overflow-hidden shadow-2xs">
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-right text-xs">
+                          <thead className="bg-slate-50 text-slate-700 border-b border-slate-200">
+                            <tr>
+                              <th className="p-4 font-bold">اسم الطالب</th>
+                              <th className="p-4 font-bold">الاختبار</th>
+                              <th className="p-4 font-bold text-center">الدرجة</th>
+                              <th className="p-4 font-bold text-center">النسبة</th>
+                              <th className="p-4 font-bold text-center">المحاولة</th>
+                              <th className="p-4 font-bold text-center">تاريخ التسليم</th>
+                              <th className="p-4 font-bold text-center">ظهور النتيجة للطالب</th>
+                              <th className="p-4 font-bold text-center">إجراءات</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-slate-100">
+                            {filteredSubmissions.map(sub => {
+                              const quiz = quizzes.find(q => q.id === sub.quizId);
+                              const isReleased = sub.releasedToStudent || quiz?.resultsReleased || quiz?.showResultsImmediately;
+
+                              return (
+                                <tr key={sub.id} className="hover:bg-slate-50/70 transition">
+                                  <td className="p-4 font-bold text-slate-900 text-sm">
+                                    {sub.studentName}
+                                  </td>
+                                  <td className="p-4 text-slate-700 font-semibold">
+                                    {quiz?.title || sub.quizId}
+                                  </td>
+                                  <td className="p-4 text-center font-bold text-slate-800 tabular-nums">
+                                    {sub.score} / {sub.totalQuestions}
+                                  </td>
+                                  <td className="p-4 text-center tabular-nums">
+                                    <span className={`font-black text-xs ${
+                                      sub.percentage >= 80 ? 'text-emerald-700' :
+                                      sub.percentage >= 60 ? 'text-amber-700' :
+                                      'text-rose-700'
+                                    }`}>
+                                      %{sub.percentage}
+                                    </span>
+                                  </td>
+                                  <td className="p-4 text-center text-slate-600 font-bold tabular-nums">
+                                    المحاولة {sub.attemptNumber}
+                                  </td>
+                                  <td className="p-4 text-center text-slate-500 tabular-nums">
+                                    {new Date(sub.submittedAt).toLocaleDateString('ar-SA')}
+                                  </td>
+                                  <td className="p-4 text-center">
+                                    <button
+                                      onClick={() => handleToggleSubmissionRelease(sub.id)}
+                                      className={`px-2.5 py-1 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 mx-auto cursor-pointer ${
+                                        isReleased
+                                          ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
+                                          : 'bg-amber-100 text-amber-800 border border-amber-300'
+                                      }`}
+                                    >
+                                      {isReleased ? <Eye className="w-3.5 h-3.5 text-emerald-700" /> : <EyeOff className="w-3.5 h-3.5 text-amber-700" />}
+                                      <span>{isReleased ? 'ظاهرة' : 'محجوبة (تفعيل)'}</span>
+                                    </button>
+                                  </td>
+                                  <td className="p-4 text-center">
+                                    <div className="flex items-center justify-center gap-1.5">
+                                      <button
+                                        onClick={() => setViewingSubmission(sub)}
+                                        className="p-1.5 bg-blue-50 hover:bg-blue-100 text-blue-700 rounded-lg transition border border-blue-200 cursor-pointer"
+                                        title="عرض ورقة الإجابة"
+                                      >
+                                        <FileText className="w-4 h-4" />
+                                      </button>
+                                      <button
+                                        onClick={() => handleDeleteSubmission(sub.id)}
+                                        className="p-1.5 bg-slate-100 hover:bg-rose-50 text-slate-500 hover:text-rose-600 rounded-lg transition border border-slate-200 cursor-pointer"
+                                        title="إتاحة إعادة الاختبار للطالب"
+                                      >
+                                        <RotateCcw className="w-4 h-4" />
+                                      </button>
+                                    </div>
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* ==================================================== */}
+              {/* PAGE 4: SETTINGS & CLOUD SYNC                        */}
+              {/* ==================================================== */}
+              {activeTab === 'settings' && (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                  <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-blue-50 text-[#1777c5] flex items-center justify-center">
+                        <Cloud className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-black text-slate-900">الربط السحابي ومزامنة الأجهزة</h3>
+                        <p className="text-xs text-slate-500">إعداد قاعدة البيانات السحابية لمزامنة الاختبارات والنتائج</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowCloudSyncModal(true)}
+                      className="w-full py-3 bg-[#1777c5] hover:bg-[#1361a2] text-white font-black rounded-xl text-xs cursor-pointer transition"
+                    >
+                      فتح إعدادات الربط السحابي
+                    </button>
+                  </div>
+
+                  <div className="bg-white rounded-3xl border border-slate-200 p-6 shadow-2xs space-y-4">
+                    <div className="flex items-center gap-3">
+                      <div className="w-11 h-11 rounded-2xl bg-amber-50 text-amber-600 flex items-center justify-center">
+                        <KeyRound className="w-6 h-6" />
+                      </div>
+                      <div>
+                        <h3 className="text-base font-black text-slate-900">أمان حساب المعلم</h3>
+                        <p className="text-xs text-slate-500">تحديث كلمة المرور الخاصة بدخول لوحة الإدارة</p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChangePasswordError('');
+                        setCurrentPasswordInput('');
+                        setNewPasswordInput('');
+                        setConfirmPasswordInput('');
+                        setShowChangePasswordModal(true);
+                      }}
+                      className="w-full py-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs cursor-pointer transition"
+                    >
+                      تغيير كلمة مرور المعلم
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </main>
+      </div>
+
+      {/* ==================================================== */}
+      {/* FULL-SCREEN OPENBOARD INTERACTIVE SMARTBOARD STUDIO  */}
+      {/* ==================================================== */}
+      {showOpenBoard && (
+        <OpenBoardStudio
+          quizzes={quizzes}
+          allQuestions={questions}
+          initialQuizId={openBoardQuizId}
+          onClose={() => setShowOpenBoard(false)}
+        />
+      )}
 
       {/* ==================================================== */}
       {/* FULL-PAGE QUIZ BUILDER STUDIO                        */}
@@ -1923,7 +2277,8 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                   </code>
                 </div>
                 <div className="text-[10px] text-slate-500 pt-0.5">
-                  ✓ يدعم إضافة اختبار واحد <code className="text-slate-700 font-bold">{`{...}`}</code> أو مصفوفة اختبارات <code className="text-slate-700 font-bold">{`[...]`}</code>. الأسئلة المضمنة تُحفظ تلقائياً في بنك الأسئلة وتُربط بالاختبار.
+                  ✓ يدعم إضافة اختبار واحد <code className="text-slate-700 font-bold">{`{...}`}</code> أو مصفوفة اختبارات <code className="text-slate-700 font-bold">{`[...]`}</code>.
+                  ترتيب الأسئلة متسلسل حسب ورودها في الملف وغير عشوائي (<code className="text-blue-700 font-semibold">randomize_order: false</code>).
                 </div>
               </div>
             </div>
@@ -2020,6 +2375,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         <span className="font-black text-slate-900 truncate">{qz.title}</span>
                       </div>
                       <div className="flex items-center gap-2 text-[10px] text-slate-600 flex-shrink-0">
+                        {qz.randomizeOrder ? (
+                          <span className="bg-amber-100 text-amber-900 px-1.5 py-0.5 rounded font-bold">
+                            🔀 ترتيب عشوائي
+                          </span>
+                        ) : (
+                          <span className="bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded font-bold">
+                            🔢 ترتيب متسلسل (غير عشوائي)
+                          </span>
+                        )}
                         {qz.timeLimitMinutes > 0 && (
                           <span className="bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded font-bold">
                             ⏱️ {qz.timeLimitMinutes} دقيقة

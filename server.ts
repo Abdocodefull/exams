@@ -205,7 +205,8 @@ async function startServer() {
       res.status(404).json({ error: 'الاختبار غير موجود' });
       return;
     }
-    const questions = db.questions.filter(q => quiz.questionIds.includes(q.id));
+    const questionMap = new Map(db.questions.map(q => [q.id, q]));
+    const questions = (quiz.questionIds || []).map(qid => questionMap.get(qid)).filter(Boolean);
     res.json({ quiz, questions });
   });
 
@@ -213,6 +214,11 @@ async function startServer() {
     const db = readDb();
     const newQuiz: Quiz = {
       ...req.body,
+      randomizeOrder: req.body.randomizeOrder !== undefined
+        ? Boolean(req.body.randomizeOrder)
+        : req.body.randomize_order !== undefined
+        ? Boolean(req.body.randomize_order)
+        : false,
       id: req.body.id || `quiz-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       createdAt: new Date().toISOString()
     };
@@ -226,6 +232,13 @@ async function startServer() {
     const incoming: any[] = Array.isArray(req.body) ? req.body : [req.body];
     const created: Quiz[] = incoming.map((q, idx) => ({
       ...q,
+      randomizeOrder: q.randomize_order !== undefined
+        ? Boolean(q.randomize_order)
+        : q.randomizeOrder !== undefined
+        ? Boolean(q.randomizeOrder)
+        : q.خلط_الأسئلة !== undefined
+        ? Boolean(q.خلط_الأسئلة)
+        : false,
       id: q.id || `quiz-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 4)}`,
       createdAt: q.createdAt || new Date().toISOString()
     }));
