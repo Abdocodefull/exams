@@ -615,6 +615,25 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                     </span>
                   )}
                 </div>
+
+                {api.isAdminLoggedIn() && (
+                  <div className="pt-2.5 mt-1 border-t border-blue-200/60 flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-600 font-bold">معلم مسجل:</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const url = new URL(window.location.href);
+                        url.searchParams.set('admin', 'true');
+                        url.searchParams.set('openboard', 'true');
+                        url.searchParams.set('boardQuiz', activeQuiz.id);
+                        window.location.href = url.toString();
+                      }}
+                      className="px-3 py-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-xs whitespace-nowrap"
+                    >
+                      فتح هذا الاختبار في السبورة فوراً 🚀
+                    </button>
+                  </div>
+                )}
               </div>
             ) : (
               /* If no quiz link provided: ask for Test Code or Link */

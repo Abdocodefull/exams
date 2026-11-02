@@ -21,7 +21,7 @@ export default function App() {
   const [currentView, setCurrentView] = useState<'student' | 'admin'>(() => {
     try {
       const params = new URLSearchParams(window.location.search);
-      if (params.get('admin') === 'true') return 'admin';
+      if (params.get('admin') === 'true' || params.get('openboard') === 'true' || Boolean(params.get('boardQuiz'))) return 'admin';
       return 'student';
     } catch {
       return 'student';
@@ -34,9 +34,14 @@ export default function App() {
       const params = new URLSearchParams(window.location.search);
       const quizParam = params.get('quiz');
       const adminParam = params.get('admin');
+      const openboardParam = params.get('openboard');
+      const boardQuizParam = params.get('boardQuiz');
 
-      if (adminParam === 'true') {
+      if (adminParam === 'true' || openboardParam === 'true' || Boolean(boardQuizParam)) {
         setCurrentView('admin');
+        if (boardQuizParam || quizParam) {
+          setInitialQuizId(boardQuizParam || quizParam);
+        }
       } else {
         setCurrentView('student');
         if (quizParam) {
@@ -61,6 +66,8 @@ export default function App() {
     setCurrentView('student');
     const url = new URL(window.location.href);
     url.searchParams.delete('admin');
+    url.searchParams.delete('openboard');
+    url.searchParams.delete('boardQuiz');
     window.history.pushState({}, '', url.toString());
   };
 
@@ -69,6 +76,8 @@ export default function App() {
     setCurrentView('student');
     const url = new URL(window.location.href);
     url.searchParams.delete('admin');
+    url.searchParams.delete('openboard');
+    url.searchParams.delete('boardQuiz');
     url.searchParams.set('quiz', quizId);
     window.history.pushState({}, '', url.toString());
   };
@@ -84,6 +93,7 @@ export default function App() {
         <AdminDashboard
           onBackToPortal={handleBackToPortal}
           onOpenQuizAsStudent={handleOpenQuizAsStudent}
+          initialOpenBoardQuizId={initialQuizId}
         />
       )}
     </div>
