@@ -50,14 +50,14 @@ import {
   FileCode,
   MonitorPlay,
   LayoutDashboard,
-  Layers
+  Layers,
+  Presentation
 } from 'lucide-react';
 import { CloudSyncModal } from './CloudSyncModal';
 
 interface AdminDashboardProps {
   onBackToPortal: () => void;
   onOpenQuizAsStudent: (quizId: string) => void;
-  initialOpenBoardQuizId?: string | null;
 }
 
 function parseSmartOptions(rawOptions: any): string[] {
@@ -248,8 +248,7 @@ export function smartParseQuizzesJson(jsonStr: string): any[] {
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ 
   onBackToPortal, 
-  onOpenQuizAsStudent,
-  initialOpenBoardQuizId
+  onOpenQuizAsStudent 
 }) => {
   // Auth state
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(api.isAdminLoggedIn());
@@ -259,35 +258,9 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
 
   // Active Page in Multi-Page Admin Workspace
   const [activeTab, setActiveTab] = useState<'overview' | 'quizzes' | 'questions' | 'submissions' | 'settings'>('overview');
-  const [showOpenBoard, setShowOpenBoard] = useState<boolean>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return params.get('openboard') === 'true' || Boolean(params.get('boardQuiz')) || Boolean(initialOpenBoardQuizId);
-    } catch {
-      return Boolean(initialOpenBoardQuizId);
-    }
-  });
-  const [openBoardQuizId, setOpenBoardQuizId] = useState<string | null>(() => {
-    try {
-      const params = new URLSearchParams(window.location.search);
-      return initialOpenBoardQuizId || params.get('boardQuiz') || (params.get('openboard') === 'true' ? params.get('quiz') : null) || null;
-    } catch {
-      return initialOpenBoardQuizId || null;
-    }
-  });
-
-  // Keep synced with incoming initialOpenBoardQuizId
-  useEffect(() => {
-    if (initialOpenBoardQuizId) {
-      setOpenBoardQuizId(initialOpenBoardQuizId);
-      setShowOpenBoard(true);
-    }
-  }, [initialOpenBoardQuizId]);
-
-  const handleOpenQuizInWhiteboard = (quizId: string) => {
-    setOpenBoardQuizId(quizId);
-    setShowOpenBoard(true);
-  };
+  const [showOpenBoard, setShowOpenBoard] = useState<boolean>(false);
+  const [openBoardQuizId, setOpenBoardQuizId] = useState<string | null>(null);
+  const [openBoardMode, setOpenBoardMode] = useState<'quiz' | 'powerpoint'>('quiz');
 
   // Data states
   const [questions, setQuestions] = useState<Question[]>([]);
@@ -1115,6 +1088,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
               type="button"
               onClick={() => {
                 setOpenBoardQuizId(quizzes[0]?.id || null);
+                setOpenBoardMode('quiz');
                 setShowOpenBoard(true);
               }}
               className="w-full py-3.5 px-4 bg-gradient-to-l from-amber-400 via-amber-300 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 rounded-2xl font-black text-xs sm:text-sm shadow-lg flex items-center justify-between gap-2 cursor-pointer transition group"
@@ -1244,19 +1218,6 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           <div className="flex items-center gap-2.5 shrink-0">
             <button
               type="button"
-              onClick={() => {
-                setOpenBoardQuizId(quizzes[0]?.id || null);
-                setShowOpenBoard(true);
-              }}
-              className="px-4 py-2 bg-gradient-to-l from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black rounded-xl text-xs transition flex items-center gap-1.5 cursor-pointer shadow-sm"
-              title="فتح السبورة التفاعلية الذكية (OpenBoard)"
-            >
-              <MonitorPlay className="w-4 h-4 text-slate-950" />
-              <span>السبورة الذكية (OpenBoard)</span>
-            </button>
-
-            <button
-              type="button"
               onClick={loadAllData}
               disabled={loading}
               className="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer"
@@ -1312,12 +1273,25 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                         type="button"
                         onClick={() => {
                           setOpenBoardQuizId(quizzes[0]?.id || null);
+                          setOpenBoardMode('quiz');
                           setShowOpenBoard(true);
                         }}
                         className="px-6 py-4 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-2xl text-sm shadow-xl flex items-center justify-center gap-2.5 cursor-pointer transition"
                       >
                         <MonitorPlay className="w-5 h-5" />
-                        <span>تشغيل السبورة التفاعلية (OpenBoard)</span>
+                        <span>تشغيل سبورة الاختبارات</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setOpenBoardMode('powerpoint');
+                          setShowOpenBoard(true);
+                        }}
+                        className="px-5 py-4 bg-white/20 hover:bg-white/30 text-white font-black rounded-2xl text-sm border border-white/30 shadow-xl flex items-center justify-center gap-2.5 cursor-pointer transition"
+                      >
+                        <Presentation className="w-5 h-5 text-amber-300" />
+                        <span>عرض PowerPoint 📽️</span>
                       </button>
                     </div>
                   </div>
@@ -1433,11 +1407,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                             <div className="flex items-center gap-2">
                               <button
                                 type="button"
-                                onClick={() => handleOpenQuizInWhiteboard(quiz.id)}
+                                onClick={() => {
+                                  setOpenBoardQuizId(quiz.id);
+                                  setOpenBoardMode('quiz');
+                                  setShowOpenBoard(true);
+                                }}
                                 className="flex-1 py-2 px-3 bg-amber-400 hover:bg-amber-300 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-1.5 cursor-pointer transition shadow-2xs"
                               >
                                 <MonitorPlay className="w-3.5 h-3.5" />
-                                <span>فتح الاختبار في السبورة فوري</span>
+                                <span>فتح في OpenBoard</span>
                               </button>
                               <button
                                 type="button"
@@ -1556,15 +1534,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                                 </div>
                               </div>
 
-                              {/* Title & Desc (Clickable to open in whiteboard directly) */}
-                              <div
-                                onClick={() => handleOpenQuizInWhiteboard(quiz.id)}
-                                className="cursor-pointer group/title"
-                                title="انقر لفتح هذا الاختبار فوراً في السبورة التفاعلية"
-                              >
-                                <h3 className="text-lg font-black text-slate-900 group-hover/title:text-blue-700 transition flex items-center justify-between">
-                                  <span>{quiz.title}</span>
-                                  <span className="text-[10px] font-bold text-amber-800 bg-amber-100 px-2 py-0.5 rounded-md">فتح في السبورة</span>
+                              {/* Title & Desc */}
+                              <div>
+                                <h3 className="text-lg font-black text-slate-900 group-hover:text-blue-700 transition">
+                                  {quiz.title}
                                 </h3>
                                 {quiz.description && (
                                   <p className="text-xs text-slate-500 mt-1 line-clamp-2">
@@ -1576,11 +1549,15 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
                               {/* Primary OpenBoard Launch Button */}
                               <button
                                 type="button"
-                                onClick={() => handleOpenQuizInWhiteboard(quiz.id)}
-                                className="w-full py-3 px-4 bg-gradient-to-l from-amber-400 via-yellow-300 to-amber-400 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black rounded-2xl text-sm transition flex items-center justify-center gap-2.5 cursor-pointer shadow-md hover:shadow-lg transform hover:-translate-y-0.5 active:translate-y-0"
+                                onClick={() => {
+                                  setOpenBoardQuizId(quiz.id);
+                                  setOpenBoardMode('quiz');
+                                  setShowOpenBoard(true);
+                                }}
+                                className="w-full py-2.5 px-4 bg-gradient-to-l from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 font-black rounded-xl text-xs transition flex items-center justify-center gap-2 cursor-pointer shadow-sm"
                               >
-                                <MonitorPlay className="w-5 h-5 text-slate-950" />
-                                <span>فتح الاختبار في السبورة فوراً (OpenBoard)</span>
+                                <MonitorPlay className="w-4 h-4 text-slate-950" />
+                                <span>فتح في السبورة التفاعلية (OpenBoard)</span>
                               </button>
 
                               {/* Edit & View Results */}
@@ -2070,6 +2047,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           quizzes={quizzes}
           allQuestions={questions}
           initialQuizId={openBoardQuizId}
+          initialMode={openBoardMode}
           onClose={() => setShowOpenBoard(false)}
         />
       )}

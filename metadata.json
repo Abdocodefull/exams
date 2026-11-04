@@ -1,6 +1,6 @@
 {
   "name": "منصة قدراتك - نظام اختبارات القدرات الذكي",
   "description": "منصة إدارة ونشر اختبارات القدرات العامة وبنك الأسئلة، مع دعم استيراد JSON، تحديد المحاولات وكلمات المرور، وتحليلات دقيقة للمعلم والطالب.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["fullscreen"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

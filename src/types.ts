@@ -58,3 +58,26 @@ export interface TeacherUser {
   name: string;
   role: 'admin' | 'teacher';
 }
+
+export interface PPTXSlide {
+  id: string;
+  slideNumber: number;
+  title: string;
+  subTitle?: string;
+  contentParagraphs: string[];
+  bulletPoints?: string[];
+  images?: string[]; // data URLs
+  tables?: string[][][]; // array of tables, each table is rows x cells
+  notes?: string;
+  accentColor?: string;
+  layout?: 'title' | 'content' | 'split' | 'hero' | 'table';
+}
+
+export interface PPTXPresentation {
+  id: string;
+  title: string;
+  fileName: string;
+  slideCount: number;
+  slides: PPTXSlide[];
+  uploadedAt: string;
+}
