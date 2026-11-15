@@ -7,12 +7,16 @@ import {
   resolveCorrectAnswerDisplay 
 } from '../services/api';
 import { 
-  parsePPTXFile, 
+  parsePresentationFiles,
+  parsePPTXArrayBuffer,
+  rehydrateImageSlidesBuffer,
   getAllAvailablePresentations, 
+  getPPTXBinary,
   BUILT_IN_PRESENTATIONS 
 } from '../utils/pptxService';
 import { QudratLogoEmblem } from './BrandLogo';
 import { AppLoader } from './AppLoader';
+import { PowerPointSlideRenderer } from './PowerPointSlideRenderer';
 import {
   MousePointer,
   PenTool,
@@ -98,6 +102,8 @@ interface DrawElement {
   size: number;
   points: Point[];
   text?: string;
+  refW?: number;
+  refH?: number;
 }
 
 function getCategoryKicker(type: string): string {
@@ -205,6 +211,8 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const [pptxSlideIndex, setPptxSlideIndex] = useState<number>(0);
   const [isUploadingPPTX, setIsUploadingPPTX] = useState<boolean>(false);
   const [uploadPPTXError, setUploadPPTXError] = useState<string>('');
+  const [activePptxBuffer, setActivePptxBuffer] = useState<ArrayBuffer | null>(null);
+  const [dismissPdfTip, setDismissPdfTip] = useState<boolean>(false);
   const pptxFileInputRef = useRef<HTMLInputElement>(null);
 
   // Current Slide / Question index for Quiz
@@ -218,7 +226,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const [curtainHidden, setCurtainHidden] = useState<Record<string, boolean>>({});
 
   // Passage layout customization
-  const [passageFontSize, setPassageFontSize] = useState<number>(18);
+  const [passageFontSize, setPassageFontSize] = useState<number>(16);
   const [passageSplitRatio, setPassageSplitRatio] = useState<'50-50' | '55-45' | '45-55'>('50-50');
   const [optionsGridMode, setOptionsGridMode] = useState<'grid2x2' | 'stack'>('grid2x2');
 
@@ -274,6 +282,45 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     if (!activePresentation || !activePresentation.slides) return null;
     return activePresentation.slides[pptxSlideIndex] || activePresentation.slides[0] || null;
   }, [activePresentation, pptxSlideIndex]);
+
+  // Load raw binary ArrayBuffer from cache / IndexedDB and re-hydrate PPTX or image slides after reload
+  useEffect(() => {
+    let mounted = true;
+    if (!activePresentation?.hasRawBinary) {
+      setActivePptxBuffer(null);
+      return;
+    }
+    const presId = activePresentation.id;
+    const srcType = activePresentation.sourceType || 'pptx';
+    const fileName = activePresentation.fileName;
+    const needsPptxHydration = srcType === 'pptx' && !activePresentation.slides[0]?.elements;
+    const needsImgHydration = srcType === 'images' && !activePresentation.slides[0]?.background?.imageSrc;
+
+    getPPTXBinary(presId).then(async buf => {
+      if (!mounted) return;
+      setActivePptxBuffer(buf);
+      if (!buf) return;
+
+      if (needsPptxHydration) {
+        try {
+          const hydrated = await parsePPTXArrayBuffer(buf, fileName, presId);
+          if (mounted) {
+            setPresentations(prev => prev.map(p => (p.id === presId ? hydrated : p)));
+          }
+        } catch (err) {
+          console.warn('Failed to re-hydrate cached PPTX presentation:', err);
+        }
+      } else if (needsImgHydration) {
+        const slides = rehydrateImageSlidesBuffer(buf);
+        if (mounted && slides) {
+          setPresentations(prev => prev.map(p => (p.id === presId ? { ...p, slides } : p)));
+        }
+      }
+    });
+    return () => {
+      mounted = false;
+    };
+  }, [activePresentation?.id, activePresentation?.hasRawBinary, activePresentation?.sourceType]);
 
   // Load questions whenever selectedSourceId changes
   useEffect(() => {
@@ -499,6 +546,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
     allToDraw.forEach(el => {
       if (!el.points || el.points.length === 0) return;
+      const sx = el.refW && el.refW > 0 ? canvas.width / el.refW : 1;
+      const sy = el.refH && el.refH > 0 ? canvas.height / el.refH : 1;
+      const pts = el.points.map(p => ({ x: p.x * sx, y: p.y * sy }));
+
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
@@ -515,25 +566,25 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
       if (el.tool === 'pen' || el.tool === 'highlighter') {
         ctx.beginPath();
-        ctx.moveTo(el.points[0].x, el.points[0].y);
-        for (let i = 1; i < el.points.length; i++) {
-          const midX = (el.points[i - 1].x + el.points[i].x) / 2;
-          const midY = (el.points[i - 1].y + el.points[i].y) / 2;
-          ctx.quadraticCurveTo(el.points[i - 1].x, el.points[i - 1].y, midX, midY);
+        ctx.moveTo(pts[0].x, pts[0].y);
+        for (let i = 1; i < pts.length; i++) {
+          const midX = (pts[i - 1].x + pts[i].x) / 2;
+          const midY = (pts[i - 1].y + pts[i].y) / 2;
+          ctx.quadraticCurveTo(pts[i - 1].x, pts[i - 1].y, midX, midY);
         }
-        const last = el.points[el.points.length - 1];
+        const last = pts[pts.length - 1];
         ctx.lineTo(last.x, last.y);
         ctx.stroke();
-      } else if (el.tool === 'line' && el.points.length >= 2) {
-        const start = el.points[0];
-        const end = el.points[el.points.length - 1];
+      } else if (el.tool === 'line' && pts.length >= 2) {
+        const start = pts[0];
+        const end = pts[pts.length - 1];
         ctx.beginPath();
         ctx.moveTo(start.x, start.y);
         ctx.lineTo(end.x, end.y);
         ctx.stroke();
-      } else if (el.tool === 'arrow' && el.points.length >= 2) {
-        const start = el.points[0];
-        const end = el.points[el.points.length - 1];
+      } else if (el.tool === 'arrow' && pts.length >= 2) {
+        const start = pts[0];
+        const end = pts[pts.length - 1];
         const headLength = Math.max(14, el.size * 3.5);
         const dx = end.x - start.x;
         const dy = end.y - start.y;
@@ -556,13 +607,13 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         );
         ctx.closePath();
         ctx.fill();
-      } else if (el.tool === 'rect' && el.points.length >= 2) {
-        const start = el.points[0];
-        const end = el.points[el.points.length - 1];
+      } else if (el.tool === 'rect' && pts.length >= 2) {
+        const start = pts[0];
+        const end = pts[pts.length - 1];
         ctx.strokeRect(start.x, start.y, end.x - start.x, end.y - start.y);
-      } else if (el.tool === 'circle' && el.points.length >= 2) {
-        const start = el.points[0];
-        const end = el.points[el.points.length - 1];
+      } else if (el.tool === 'circle' && pts.length >= 2) {
+        const start = pts[0];
+        const end = pts[pts.length - 1];
         const rx = Math.abs(end.x - start.x) / 2;
         const ry = Math.abs(end.y - start.y) / 2;
         const cx = (start.x + end.x) / 2;
@@ -571,9 +622,9 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
       } else if (el.tool === 'text' && el.text) {
-        ctx.font = `bold ${Math.max(18, el.size * 5)}px Cairo, sans-serif`;
+        ctx.font = `600 ${Math.max(15, el.size * 4)}px "IBM Plex Sans Arabic", "Tajawal", sans-serif`;
         ctx.textAlign = 'right';
-        ctx.fillText(el.text, el.points[0].x, el.points[0].y);
+        ctx.fillText(el.text, pts[0].x, pts[0].y);
       }
 
       ctx.restore();
@@ -606,23 +657,31 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     }
   }, [currentElements, currentElement, laserTrail]);
 
-  // Resize canvas to match container
+  // Resize canvas to match container (including fullscreen / layout transitions)
   useEffect(() => {
     const updateSize = () => {
       const canvas = canvasRef.current;
       const parent = canvas?.parentElement;
       if (!canvas || !parent) return;
-      const rect = parent.getBoundingClientRect();
-      if (canvas.width !== rect.width || canvas.height !== rect.height) {
-        canvas.width = rect.width;
-        canvas.height = rect.height;
+      const w = parent.clientWidth;
+      const h = parent.clientHeight;
+      if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
+        canvas.width = w;
+        canvas.height = h;
         renderCanvas();
       }
     };
     updateSize();
+    const observer = new ResizeObserver(updateSize);
+    if (canvasRef.current?.parentElement) {
+      observer.observe(canvasRef.current.parentElement);
+    }
     window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
-  }, [renderCanvas, currentIndex, pptxSlideIndex, boardMode, isScratchpadMode, passageSplitRatio]);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
+  }, [renderCanvas, currentIndex, pptxSlideIndex, boardMode, isScratchpadMode, passageSplitRatio, isFullscreen]);
 
   useEffect(() => {
     renderCanvas();
@@ -632,9 +691,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
+    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
+    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
     return {
-      x: e.clientX - rect.left,
-      y: e.clientY - rect.top
+      x: (e.clientX - rect.left) * scaleX,
+      y: (e.clientY - rect.top) * scaleY
     };
   };
 
@@ -661,12 +722,15 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       return;
     }
 
+    const canvas = canvasRef.current;
     setCurrentElement({
       id: `el_${Date.now()}`,
       tool: activeTool,
       color: strokeColor,
       size: strokeSize,
-      points: [pt]
+      points: [pt],
+      refW: canvas?.width || undefined,
+      refH: canvas?.height || undefined
     });
   };
 
@@ -720,11 +784,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
   const eraseNearPoint = (pt: Point) => {
     const threshold = 24;
+    const canvas = canvasRef.current;
+    const cw = canvas?.width || 1;
+    const ch = canvas?.height || 1;
     setDrawingsBySlide(prev => {
       const list = prev[slideKey] || [];
-      const filtered = list.filter(
-        el => !el.points.some(p => Math.hypot(p.x - pt.x, p.y - pt.y) < threshold)
-      );
+      const filtered = list.filter(el => {
+        const sx = el.refW && el.refW > 0 ? cw / el.refW : 1;
+        const sy = el.refH && el.refH > 0 ? ch / el.refH : 1;
+        return !el.points.some(p => Math.hypot(p.x * sx - pt.x, p.y * sy - pt.y) < threshold);
+      });
       if (filtered.length === list.length) return prev;
       return { ...prev, [slideKey]: filtered };
     });
@@ -735,13 +804,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       setTextPromptPos(null);
       return;
     }
+    const canvas = canvasRef.current;
     const newEl: DrawElement = {
       id: `txt_${Date.now()}`,
       tool: 'text',
       color: strokeColor,
       size: strokeSize,
       points: [textPromptPos],
-      text: textPromptValue.trim()
+      text: textPromptValue.trim(),
+      refW: canvas?.width || undefined,
+      refH: canvas?.height || undefined
     };
     setDrawingsBySlide(prev => ({
       ...prev,
@@ -821,23 +893,23 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     }
   };
 
-  // Upload PPTX Handler
+  // Upload Presentation Handler (.pdf, .pptx, .ppsx, images, or .zip of slide images)
   const handleUploadPPTXFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
 
     setIsUploadingPPTX(true);
     setUploadPPTXError('');
 
     try {
-      const parsedPresentation = await parsePPTXFile(file);
+      const parsedPresentation = await parsePresentationFiles(files);
       setPresentations(prev => [parsedPresentation, ...prev]);
       setActivePresentationId(parsedPresentation.id);
       setPptxSlideIndex(0);
       setBoardMode('powerpoint');
       setIsScratchpadMode(false);
     } catch (err: any) {
-      setUploadPPTXError(err.message || 'حدث خطأ أثناء معالجة ملف البوربوينت');
+      setUploadPPTXError(err.message || 'حدث خطأ أثناء معالجة ملف العرض التقديمي');
     } finally {
       setIsUploadingPPTX(false);
       if (pptxFileInputRef.current) {
@@ -895,15 +967,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     <div
       ref={boardContainerRef}
       dir="rtl"
-      className={`fixed inset-0 z-50 bg-slate-950 flex flex-col select-none overflow-hidden font-['Cairo',sans-serif] ${
+      className={`fixed inset-0 z-50 bg-slate-950 flex flex-col select-none overflow-hidden font-['IBM_Plex_Sans_Arabic','Tajawal',sans-serif] ${
         isFullscreen ? 'w-screen h-screen' : ''
       }`}
     >
-      {/* Hidden file input for uploading .pptx */}
+      {/* Hidden file input for uploading .pdf, .pptx, .ppsx, slide images, or .zip */}
       <input
         ref={pptxFileInputRef}
         type="file"
-        accept=".pptx"
+        multiple
+        accept=".pptx,.ppsx,.pdf,.png,.jpg,.jpeg,.webp,.zip"
         onChange={handleUploadPPTXFile}
         className="hidden"
       />
@@ -1005,11 +1078,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 onClick={() => pptxFileInputRef.current?.click()}
                 disabled={isUploadingPPTX}
                 className="px-2.5 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition shadow-xs"
-                title="رفع ملف بوربوينت من جهازك (.pptx)"
+                title="ارفع ملف PDF (تطابق 100% من PowerPoint) أو PPTX أو صور الشرائح"
               >
                 <Upload className="w-3.5 h-3.5" />
                 <span className="hidden md:inline">
-                  {isUploadingPPTX ? 'جارٍ المعالجة...' : 'رفع PPTX'}
+                  {isUploadingPPTX ? 'جارٍ المعالجة...' : 'رفع عرض (PDF / PPTX)'}
                 </span>
               </button>
             </div>
@@ -1388,10 +1461,36 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         </div>
       )}
 
+      {/* Smart Tip Banner when viewing raw PPTX: guide user to PDF for 100% Microsoft PowerPoint pixel parity */}
+      {boardMode === 'powerpoint' && !isScratchpadMode && activePresentation?.sourceType === 'pptx' && !dismissPdfTip && (
+        <div className="bg-slate-900/95 border-b border-amber-400/30 text-slate-200 text-[11px] sm:text-xs px-4 py-1.5 flex items-center justify-between gap-2 z-40 shrink-0">
+          <span className="truncate font-semibold">
+            💡 للحصول على تطابق 100% مع برنامج PowerPoint (نفس الخطوط والأشكال والمعادلات تماماً): احفظ العرض كـ PDF من PowerPoint ← ملف ← حفظ باسم PDF ثم ارفعه هنا.
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => pptxFileInputRef.current?.click()}
+              className="px-2.5 py-1 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 font-black text-[11px] cursor-pointer transition"
+            >
+              رفع PDF الآن
+            </button>
+            <button
+              type="button"
+              onClick={() => setDismissPdfTip(true)}
+              className="p-1 text-slate-400 hover:text-white cursor-pointer"
+              title="إخفاء التنبيه"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ===================================================================== */}
       {/* 2. MAIN OPENBOARD STAGE (SLIDE CANVAS + OVERLAY DRAWING CANVAS)       */}
       {/* ===================================================================== */}
-      <div className="flex-1 relative overflow-hidden flex items-center justify-center p-2 sm:p-4 lg:p-6 bg-slate-950 pb-24">
+      <div className="flex-1 min-h-0 relative overflow-hidden flex items-center justify-center p-2 sm:p-4 lg:p-5 bg-slate-950 pb-24">
         {loadingBoard ? (
           <div className="w-full max-w-3xl">
             <AppLoader
@@ -1402,93 +1501,109 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         ) : (
           <div
             style={{
-              ...getBoardBackgroundStyle(),
+              ...(boardMode === 'powerpoint' && !isScratchpadMode
+                ? { backgroundColor: 'transparent' }
+                : getBoardBackgroundStyle()),
               transform: `scale(${zoomLevel / 100})`,
               transformOrigin: 'center center'
             }}
-            className={`relative w-full h-full max-w-[1600px] rounded-3xl shadow-2xl border overflow-hidden flex flex-col transition-transform duration-150 ${
-              isDarkBg ? 'border-slate-700 text-slate-100' : 'border-stone-200/90 text-[#424242]'
+            className={`relative w-full h-full max-w-[1600px] overflow-hidden flex flex-col min-h-0 transition-transform duration-150 ${
+              boardMode === 'powerpoint' && !isScratchpadMode
+                ? 'rounded-xl border-0 shadow-none'
+                : isDarkBg
+                ? 'rounded-3xl shadow-2xl border border-slate-700 text-slate-100'
+                : 'rounded-3xl shadow-2xl border border-stone-200/90 text-[#424242]'
             }`}
           >
-            {/* Decorative 3D Corner Ribbons when Qudrat theme is active */}
-            {boardBg === 'qudrat' && <QudratSlideCornerRibbons />}
+            {/* Decorative 3D Corner Ribbons when Qudrat theme is active (Quiz/Scratchpad only, never over PowerPoint!) */}
+            {(boardMode !== 'powerpoint' || isScratchpadMode) && boardBg === 'qudrat' && (
+              <QudratSlideCornerRibbons />
+            )}
 
-            {/* Slide Top Branding */}
-            <div className="relative z-10 px-6 sm:px-10 pt-4 pb-2 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <QudratLogoEmblem size={42} />
-                <span
-                  className={`text-xl sm:text-3xl font-black tracking-tight font-['Cairo',sans-serif] ${
-                    isDarkBg ? 'text-white' : 'text-[#525252]'
-                  }`}
-                >
-                  قدراتك
-                </span>
+            {/* Slide Top Branding (Quiz/Scratchpad only; PowerPoint keeps its own authentic slide design!) */}
+            {(boardMode !== 'powerpoint' || isScratchpadMode) && (
+              <div className="relative z-10 px-6 sm:px-10 pt-3.5 pb-1.5 flex items-center justify-between">
+                <div className="flex items-center gap-2">
+                  <QudratLogoEmblem size={36} />
+                  <span
+                    className={`text-lg sm:text-2xl font-bold tracking-tight font-['IBM_Plex_Sans_Arabic','Tajawal',sans-serif] ${
+                      isDarkBg ? 'text-white' : 'text-[#525252]'
+                    }`}
+                  >
+                    قدراتك
+                  </span>
+                </div>
+
+                {/* Layout controls */}
+                <div className="flex items-center gap-2">
+                  {boardMode === 'quiz' && hasPassage && !isScratchpadMode && (
+                    <div className="flex items-center gap-1.5 bg-black/5 backdrop-blur-xs px-3 py-1 rounded-xl border border-black/10 text-xs font-bold">
+                      <Columns className="w-3.5 h-3.5 text-amber-600" />
+                      <span className={isDarkBg ? 'text-slate-300' : 'text-slate-600'}>
+                        توزيع القطعة والسؤال:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setPassageSplitRatio('50-50')}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                          passageSplitRatio === '50-50' ? 'bg-amber-500 text-white' : 'hover:bg-black/10'
+                        }`}
+                      >
+                        50 / 50
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPassageSplitRatio('55-45')}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                          passageSplitRatio === '55-45' ? 'bg-amber-500 text-white' : 'hover:bg-black/10'
+                        }`}
+                      >
+                        توسيع القطعة
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPassageSplitRatio('45-55')}
+                        className={`px-2 py-0.5 rounded-md cursor-pointer ${
+                          passageSplitRatio === '45-55' ? 'bg-amber-500 text-white' : 'hover:bg-black/10'
+                        }`}
+                      >
+                        توسيع السؤال
+                      </button>
+                    </div>
+                  )}
+
+                  {boardMode === 'quiz' && !isScratchpadMode && currentQuestion && (
+                    <div className="flex items-center gap-1 bg-black/5 px-2.5 py-1 rounded-xl border border-black/10 text-xs font-bold">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setOptionsGridMode(prev => (prev === 'grid2x2' ? 'stack' : 'grid2x2'))
+                        }
+                        className="cursor-pointer hover:text-amber-600 transition flex items-center gap-1"
+                        title="تبديل عرض الخيارات بين شبكة (2×2) أو قائمة عمودية"
+                      >
+                        <Layout className="w-3.5 h-3.5" />
+                        <span>{optionsGridMode === 'grid2x2' ? 'شبكة 2×2' : 'قائمة رأسية'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
               </div>
-
-              {/* Layout controls */}
-              <div className="flex items-center gap-2">
-                {boardMode === 'quiz' && hasPassage && !isScratchpadMode && (
-                  <div className="flex items-center gap-1.5 bg-black/5 backdrop-blur-xs px-3 py-1.5 rounded-xl border border-black/10 text-xs font-bold">
-                    <Columns className="w-3.5 h-3.5 text-amber-600" />
-                    <span className={isDarkBg ? 'text-slate-300' : 'text-slate-600'}>
-                      توزيع القطعة والسؤال:
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setPassageSplitRatio('50-50')}
-                      className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                        passageSplitRatio === '50-50' ? 'bg-amber-500 text-white' : 'hover:bg-black/10'
-                      }`}
-                    >
-                      50 / 50
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPassageSplitRatio('55-45')}
-                      className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                        passageSplitRatio === '55-45' ? 'bg-amber-500 text-white' : 'hover:bg-black/10'
-                      }`}
-                    >
-                      توسيع القطعة
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setPassageSplitRatio('45-55')}
-                      className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                        passageSplitRatio === '45-55' ? 'bg-amber-500 text-white' : 'hover:bg-black/10'
-                      }`}
-                    >
-                      توسيع السؤال
-                    </button>
-                  </div>
-                )}
-
-                {boardMode === 'quiz' && !isScratchpadMode && currentQuestion && (
-                  <div className="flex items-center gap-1 bg-black/5 px-2.5 py-1 rounded-xl border border-black/10 text-xs font-bold">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setOptionsGridMode(prev => (prev === 'grid2x2' ? 'stack' : 'grid2x2'))
-                      }
-                      className="cursor-pointer hover:text-amber-600 transition flex items-center gap-1"
-                      title="تبديل عرض الخيارات بين شبكة (2×2) أو قائمة عمودية"
-                    >
-                      <Layout className="w-3.5 h-3.5" />
-                      <span>{optionsGridMode === 'grid2x2' ? 'شبكة 2×2' : 'قائمة رأسية'}</span>
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
+            )}
 
             {/* Slide Body Content */}
-            <div className="relative z-10 flex-1 overflow-y-auto px-6 sm:px-12 lg:px-16 py-3 flex flex-col justify-center">
+            <div
+              className={`relative z-10 flex-1 min-h-0 flex flex-col justify-center ${
+                boardMode === 'powerpoint' && !isScratchpadMode
+                  ? 'overflow-hidden p-1'
+                  : 'overflow-y-auto px-6 sm:px-12 lg:px-14 py-2.5'
+              }`}
+            >
               {isScratchpadMode ? (
                 /* Blank Scratchpad View */
                 <div className="w-full h-full flex flex-col justify-between pointer-events-none">
                   <div className="flex items-center justify-between opacity-60">
-                    <span className="text-sm font-bold text-amber-600">
+                    <span className="text-xs sm:text-sm font-semibold text-amber-600">
                       {boardMode === 'powerpoint'
                         ? `مسودة حل وشرح إضافية — الشريحة ${pptxSlideIndex + 1}: ${currentPPTXSlide?.title}`
                         : currentQuestion
@@ -1499,162 +1614,35 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 </div>
               ) : boardMode === 'powerpoint' ? (
                 /* ============================================================= */
-                /* POWERPOINT SLIDE RENDERER                                     */
+                /* AUTHENTIC POWERPOINT SLIDE SHOW RENDERER                      */
                 /* ============================================================= */
                 !currentPPTXSlide ? (
                   <div className="text-center py-20">
-                    <p className="text-lg font-bold text-slate-500">
+                    <p className="text-base font-bold text-slate-400">
                       لم يتم العثور على شرائح في هذا العرض.
                     </p>
                   </div>
                 ) : (
-                  <div className="w-full h-full flex flex-col justify-between py-2 sm:py-4 space-y-4">
-                    {/* Slide Header: Category & Slide Title */}
-                    <div className="space-y-2 border-b pb-3 border-black/10">
-                      <div className="flex items-center justify-between gap-3">
-                        <span
-                          style={{ color: currentPPTXSlide.accentColor || '#f59e0b' }}
-                          className="text-xs sm:text-sm font-black tracking-wide flex items-center gap-1.5"
-                        >
-                          <Presentation className="w-4 h-4" />
-                          <span>
-                            {activePresentation?.title} — الشريحة {pptxSlideIndex + 1} من {activePresentation?.slideCount}
-                          </span>
-                        </span>
-
-                        <span className="text-[11px] font-bold text-slate-500 bg-black/5 px-2.5 py-0.5 rounded-lg">
-                          PowerPoint Slide
-                        </span>
-                      </div>
-
-                      <h1
-                        className={`text-2xl sm:text-4xl lg:text-5xl font-black leading-snug font-['Cairo',sans-serif] ${
-                          isDarkBg ? 'text-white' : 'text-[#333333]'
-                        }`}
-                      >
-                        {currentPPTXSlide.title}
-                      </h1>
-
-                      {currentPPTXSlide.subTitle && (
-                        <p className="text-sm sm:text-base font-bold text-slate-500 leading-relaxed">
-                          {currentPPTXSlide.subTitle}
-                        </p>
-                      )}
-                    </div>
-
-                    {/* Slide Content Layouts: hero | split | table | content */}
-                    <div className="flex-1 space-y-4">
-                      {/* Paragraphs */}
-                      {currentPPTXSlide.contentParagraphs && currentPPTXSlide.contentParagraphs.length > 0 && (
-                        <div className="space-y-2">
-                          {currentPPTXSlide.contentParagraphs.map((para, pIdx) => (
-                            <p
-                              key={pIdx}
-                              className={`text-base sm:text-xl lg:text-2xl font-bold leading-relaxed ${
-                                isDarkBg ? 'text-slate-200' : 'text-slate-800'
-                              }`}
-                            >
-                              {para}
-                            </p>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Tables if any */}
-                      {currentPPTXSlide.tables && currentPPTXSlide.tables.length > 0 && (
-                        <div className="space-y-3">
-                          {currentPPTXSlide.tables.map((table, tIdx) => (
-                            <div key={tIdx} className="overflow-x-auto rounded-2xl border-2 border-amber-400/50 shadow-sm">
-                              <table className="w-full text-right border-collapse text-xs sm:text-sm">
-                                <thead>
-                                  <tr className="bg-amber-400 text-slate-950 font-black">
-                                    {table[0]?.map((head, hIdx) => (
-                                      <th key={hIdx} className="p-3 border-b border-amber-500">
-                                        {head}
-                                      </th>
-                                    ))}
-                                  </tr>
-                                </thead>
-                                <tbody>
-                                  {table.slice(1).map((row, rIdx) => (
-                                    <tr
-                                      key={rIdx}
-                                      className={`${
-                                        rIdx % 2 === 0
-                                          ? isDarkBg
-                                            ? 'bg-slate-800/80'
-                                            : 'bg-white'
-                                          : isDarkBg
-                                          ? 'bg-slate-900/60'
-                                          : 'bg-amber-50/40'
-                                      } border-b border-black/5 font-bold`}
-                                    >
-                                      {row.map((cell, cIdx) => (
-                                        <td key={cIdx} className="p-3">
-                                          {cell}
-                                        </td>
-                                      ))}
-                                    </tr>
-                                  ))}
-                                </tbody>
-                              </table>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Bullet points */}
-                      {currentPPTXSlide.bulletPoints && currentPPTXSlide.bulletPoints.length > 0 && (
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 pt-1">
-                          {currentPPTXSlide.bulletPoints.map((bullet, bIdx) => (
-                            <div
-                              key={bIdx}
-                              className={`p-4 sm:p-5 rounded-2xl border-2 transition flex items-start gap-3.5 shadow-2xs ${
-                                isDarkBg
-                                  ? 'bg-slate-800/90 border-slate-700 text-slate-100 hover:border-amber-400'
-                                  : 'bg-white/90 border-slate-200 text-slate-800 hover:border-amber-400'
-                              }`}
-                            >
-                              <span
-                                style={{ backgroundColor: currentPPTXSlide.accentColor || '#f59e0b' }}
-                                className="w-7 h-7 sm:w-8 sm:h-8 rounded-xl flex items-center justify-center font-black text-xs sm:text-sm text-slate-950 shrink-0 shadow-xs"
-                              >
-                                {bIdx + 1}
-                              </span>
-                              <span className="text-sm sm:text-lg font-bold leading-snug">
-                                {bullet}
-                              </span>
-                            </div>
-                          ))}
-                        </div>
-                      )}
-
-                      {/* Slide Embedded Images (from PPTX media) */}
-                      {currentPPTXSlide.images && currentPPTXSlide.images.length > 0 && (
-                        <div className="flex flex-wrap gap-4 items-center justify-center pt-2">
-                          {currentPPTXSlide.images.map((imgSrc, iIdx) => (
-                            <img
-                              key={iIdx}
-                              src={imgSrc}
-                              alt={`Slide diagram ${iIdx + 1}`}
-                              className="max-h-72 rounded-2xl shadow-lg border border-black/10 object-contain"
-                            />
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                  <PowerPointSlideRenderer
+                    slide={currentPPTXSlide}
+                    slideWidth={activePresentation?.slideWidth}
+                    slideHeight={activePresentation?.slideHeight}
+                    zoomLevel={100}
+                    rawBuffer={activePptxBuffer}
+                    slideIndex={pptxSlideIndex}
+                    sourceType={activePresentation?.sourceType}
+                  />
                 )
               ) : selectedSourceId === '__BLANK_BOARD__' ? (
                 /* Blank Board */
                 <div className="w-full h-full flex flex-col justify-between pointer-events-none">
-                  <span className="text-sm font-bold text-amber-600 opacity-60">
+                  <span className="text-xs sm:text-sm font-semibold text-amber-600 opacity-60">
                     سبورة شرح حرة — استخدم أدوات القلم والأشكال المنبثقة من الأسفل للكتابة
                   </span>
                 </div>
               ) : !currentQuestion ? (
                 <div className="text-center py-20">
-                  <p className="text-lg font-bold text-slate-500">
+                  <p className="text-base font-bold text-slate-500">
                     لا توجد أسئلة في هذا الاختبار لعرضها على السبورة.
                   </p>
                 </div>
@@ -1662,7 +1650,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 /* ============================================================= */
                 /* SPLIT SCREEN FOR READING COMPREHENSION PASSAGE                */
                 /* ============================================================= */
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-stretch h-full max-h-[calc(100vh-210px)]">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-stretch h-full max-h-[calc(100vh-200px)]">
                   {/* RIGHT COLUMN: Reading Comprehension Passage */}
                   <div
                     className={`${
@@ -1676,17 +1664,17 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                     } overflow-hidden`}
                   >
                     <div
-                      className={`px-5 py-3 border-b flex items-center justify-between gap-2 flex-wrap ${
+                      className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 flex-wrap ${
                         isDarkBg ? 'bg-slate-800 border-slate-700' : 'bg-[#fdf8f0] border-[#ebe4da]'
                       }`}
                     >
                       <div className="flex items-center gap-2">
-                        <BookOpen className="w-5 h-5 text-[#f59e0b]" />
-                        <h3 className={`font-black text-base sm:text-lg ${isDarkBg ? 'text-white' : 'text-[#3d3d3d]'}`}>
+                        <BookOpen className="w-4 h-4 text-[#f59e0b]" />
+                        <h3 className={`font-bold text-sm sm:text-base ${isDarkBg ? 'text-white' : 'text-[#3d3d3d]'}`}>
                           {currentQuestion.passage_title || 'النص القرائي (قطعة الاستيعاب)'}
                         </h3>
                         {currentQuestion.passage_category && (
-                          <span className="text-xs font-bold text-amber-700 bg-amber-100 px-2.5 py-0.5 rounded-lg">
+                          <span className="text-[11px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-lg">
                             {currentQuestion.passage_category}
                           </span>
                         )}
@@ -1695,16 +1683,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setPassageFontSize(s => Math.min(28, s + 2))}
-                          className="px-2 py-1 rounded-lg bg-black/5 hover:bg-black/10 text-xs font-black cursor-pointer"
+                          onClick={() => setPassageFontSize(s => Math.min(24, s + 2))}
+                          className="px-2 py-0.5 rounded-lg bg-black/5 hover:bg-black/10 text-xs font-bold cursor-pointer"
                           title="تكبير خط القطعة"
                         >
                           A+
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPassageFontSize(s => Math.max(14, s - 2))}
-                          className="px-2 py-1 rounded-lg bg-black/5 hover:bg-black/10 text-xs font-black cursor-pointer"
+                          onClick={() => setPassageFontSize(s => Math.max(12, s - 2))}
+                          className="px-2 py-0.5 rounded-lg bg-black/5 hover:bg-black/10 text-xs font-bold cursor-pointer"
                           title="تصغير خط القطعة"
                         >
                           A-
@@ -1712,10 +1700,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex-1 p-6 overflow-y-auto">
+                    <div className="flex-1 p-5 overflow-y-auto">
                       <p
                         style={{ fontSize: `${passageFontSize}px` }}
-                        className={`font-semibold leading-loose text-justify ${
+                        className={`font-medium leading-loose text-justify ${
                           isDarkBg ? 'text-slate-200' : 'text-[#2e2e2e]'
                         }`}
                       >
@@ -1725,7 +1713,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                     {siblingPassageQuestions.length > 1 && (
                       <div
-                        className={`p-3 border-t flex items-center gap-2 overflow-x-auto ${
+                        className={`p-2.5 border-t flex items-center gap-2 overflow-x-auto ${
                           isDarkBg ? 'bg-slate-900/80 border-slate-700' : 'bg-[#f7f3ed] border-[#ebe4da]'
                         }`}
                       >
@@ -1739,7 +1727,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                                 setCurrentIndex(item.idx);
                                 setIsScratchpadMode(false);
                               }}
-                              className={`w-7 h-7 rounded-lg text-xs font-black cursor-pointer transition ${
+                              className={`w-7 h-7 rounded-lg text-xs font-bold cursor-pointer transition ${
                                 item.idx === currentIndex
                                   ? 'bg-amber-400 text-slate-950 font-black shadow-xs'
                                   : 'bg-black/5 hover:bg-black/10 text-slate-700'
@@ -1761,15 +1749,15 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                         : passageSplitRatio === '45-55'
                         ? 'lg:col-span-7'
                         : 'lg:col-span-6'
-                    } flex flex-col justify-between space-y-4`}
+                    } flex flex-col justify-between space-y-3`}
                   >
-                    <div className="space-y-3">
-                      <span className="text-sm sm:text-base font-extrabold text-[#f59e0b] block tracking-wide">
+                    <div className="space-y-2">
+                      <span className="text-xs sm:text-sm font-bold text-[#f59e0b] block tracking-wide">
                         {getCategoryKicker(currentQuestion.question_type)}
                       </span>
                       <h2
-                        className={`text-2xl sm:text-3xl lg:text-4xl font-black leading-tight ${
-                          isDarkBg ? 'text-white' : 'text-[#484848]'
+                        className={`text-lg sm:text-xl lg:text-2xl font-bold leading-relaxed ${
+                          isDarkBg ? 'text-white' : 'text-[#3f3f3f]'
                         }`}
                       >
                         {currentQuestion.content}
@@ -1780,17 +1768,17 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                     {curtainHidden[currentQuestion.id] ? (
                       <div
                         onClick={() => toggleCurtain(currentQuestion.id)}
-                        className="p-8 rounded-3xl border-2 border-dashed border-amber-400 bg-amber-50/80 text-center cursor-pointer hover:bg-amber-100/80 transition space-y-2"
+                        className="p-6 rounded-3xl border-2 border-dashed border-amber-400 bg-amber-50/80 text-center cursor-pointer hover:bg-amber-100/80 transition space-y-2"
                       >
-                        <Eye className="w-8 h-8 text-amber-600 mx-auto" />
-                        <p className="text-base font-black text-amber-900">الخيارات مخفية حالياً للتفكير</p>
-                        <span className="text-xs text-amber-700 font-bold">انقر لكشف الخيارات</span>
+                        <Eye className="w-7 h-7 text-amber-600 mx-auto" />
+                        <p className="text-sm font-bold text-amber-900">الخيارات مخفية حالياً للتفكير</p>
+                        <span className="text-xs text-amber-700 font-semibold">انقر لكشف الخيارات</span>
                       </div>
                     ) : (
                       <div
                         className={`grid ${
                           optionsGridMode === 'grid2x2' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
-                        } gap-3 sm:gap-4`}
+                        } gap-3`}
                       >
                         {currentQuestion.options.map((rawOption, optIdx) => {
                           const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
@@ -1823,15 +1811,15 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                                   [currentQuestion.id]: rawOption
                                 }))
                               }
-                              className={`group relative rounded-2xl border-2 px-4 py-3 flex items-center justify-between gap-3 transition cursor-pointer ${cardClasses} ${
+                              className={`group relative rounded-2xl border-2 px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer ${cardClasses} ${
                                 isEliminated ? 'opacity-30 line-through grayscale' : ''
                               }`}
                             >
-                              <div className="flex items-center gap-3 flex-1 min-w-0">
-                                <span className={`w-9 h-9 rounded-xl flex items-center justify-center font-black text-lg shrink-0 ${badgeClasses}`}>
+                              <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                                <span className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm sm:text-base shrink-0 ${badgeClasses}`}>
                                   {letter}
                                 </span>
-                                <span className="text-base sm:text-xl font-black leading-snug break-words">
+                                <span className="text-sm sm:text-base font-semibold leading-snug break-words">
                                   {cleanText}
                                 </span>
                               </div>
@@ -1854,13 +1842,13 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                     {/* Revealed Answer explanation */}
                     {revealedAnswers[currentQuestion.id] && (
-                      <div className="p-4 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1.5 shadow-sm animate-in fade-in">
-                        <div className="flex items-center gap-2 font-black text-sm sm:text-base text-emerald-800">
-                          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                      <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1 shadow-sm animate-in fade-in">
+                        <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-emerald-800">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                           <span>الإجابة النموذجية الصحيحة: {cleanOptionText(currentQuestion.correct_answer)}</span>
                         </div>
                         {currentQuestion.explanation && (
-                          <p className="text-xs sm:text-sm font-bold text-slate-700 leading-relaxed pr-6">
+                          <p className="text-xs sm:text-sm font-medium text-slate-700 leading-relaxed pr-6">
                             💡 الشرح: {currentQuestion.explanation}
                           </p>
                         )}
@@ -1872,14 +1860,14 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 /* ============================================================= */
                 /* STANDARD 2x2 QUESTION SLIDE (VERBAL ANALOGY / QUANTITATIVE)   */
                 /* ============================================================= */
-                <div className="w-full max-w-5xl mx-auto space-y-6 sm:space-y-8 py-4">
-                  <div className="text-right space-y-3">
-                    <span className="text-base sm:text-xl font-extrabold text-[#f59e0b] block tracking-wide">
+                <div className="w-full max-w-5xl mx-auto space-y-5 sm:space-y-6 py-3">
+                  <div className="text-right space-y-2">
+                    <span className="text-sm sm:text-base font-bold text-[#f59e0b] block tracking-wide">
                       {getCategoryKicker(currentQuestion.question_type)}
                     </span>
                     <h1
-                      className={`text-3xl sm:text-5xl lg:text-6xl font-black leading-tight font-['Cairo',sans-serif] ${
-                        isDarkBg ? 'text-white' : 'text-[#484848]'
+                      className={`text-2xl sm:text-3xl lg:text-4xl font-bold leading-snug font-['IBM_Plex_Sans_Arabic','Tajawal',sans-serif] ${
+                        isDarkBg ? 'text-white' : 'text-[#3f3f3f]'
                       }`}
                     >
                       {currentQuestion.content}
@@ -1889,19 +1877,19 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                   {curtainHidden[currentQuestion.id] ? (
                     <div
                       onClick={() => toggleCurtain(currentQuestion.id)}
-                      className="p-12 rounded-3xl border-2 border-dashed border-amber-400 bg-amber-50/80 text-center cursor-pointer hover:bg-amber-100/80 transition space-y-2"
+                      className="p-10 rounded-3xl border-2 border-dashed border-amber-400 bg-amber-50/80 text-center cursor-pointer hover:bg-amber-100/80 transition space-y-2"
                     >
-                      <Eye className="w-10 h-10 text-amber-600 mx-auto" />
-                      <p className="text-lg font-black text-amber-900">
+                      <Eye className="w-8 h-8 text-amber-600 mx-auto" />
+                      <p className="text-base font-bold text-amber-900">
                         الخيارات مخفية حالياً لإتاحة التفكير للطلاب
                       </p>
-                      <span className="text-xs text-amber-700 font-bold">انقر هنا لكشف الخيارات الأربعة</span>
+                      <span className="text-xs text-amber-700 font-semibold">انقر هنا لكشف الخيارات الأربعة</span>
                     </div>
                   ) : (
                     <div
                       className={`grid ${
                         optionsGridMode === 'grid2x2' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-                      } gap-5 sm:gap-7`}
+                      } gap-4 sm:gap-5`}
                     >
                       {currentQuestion.options.map((rawOption, optIdx) => {
                         const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
@@ -1935,17 +1923,17 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                                 [currentQuestion.id]: rawOption
                               }))
                             }
-                            className={`group relative rounded-2xl border-2 px-5 py-4 sm:px-6 sm:py-5 flex items-center justify-between gap-4 transition cursor-pointer ${cardClasses} ${
+                            className={`group relative rounded-2xl border-2 px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3 transition cursor-pointer ${cardClasses} ${
                               isEliminated ? 'opacity-35 line-through grayscale' : ''
                             }`}
                           >
-                            <div className="flex items-center gap-4 sm:gap-5 flex-1 min-w-0">
+                            <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
                               <span
-                                className={`w-11 h-11 sm:w-13 sm:h-13 rounded-xl flex items-center justify-center font-black text-xl sm:text-2xl shrink-0 transition ${badgeClasses}`}
+                                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-bold text-base sm:text-lg shrink-0 transition ${badgeClasses}`}
                               >
                                 {letter}
                               </span>
-                              <span className="text-xl sm:text-3xl font-black leading-snug break-words">
+                              <span className="text-base sm:text-xl font-semibold leading-snug break-words">
                                 {cleanText}
                               </span>
                             </div>
@@ -1968,15 +1956,15 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                   {/* Revealed Explanation Banner */}
                   {revealedAnswers[currentQuestion.id] && (
-                    <div className="p-5 sm:p-6 rounded-3xl bg-emerald-50/95 border-2 border-emerald-400 text-emerald-950 space-y-2 shadow-md animate-in fade-in duration-150">
-                      <div className="flex items-center gap-2.5 font-black text-base sm:text-lg text-emerald-800">
-                        <CheckCircle2 className="w-6 h-6 text-emerald-600 shrink-0" />
+                    <div className="p-4 sm:p-5 rounded-3xl bg-emerald-50/95 border-2 border-emerald-400 text-emerald-950 space-y-1.5 shadow-md animate-in fade-in duration-150">
+                      <div className="flex items-center gap-2 font-bold text-sm sm:text-base text-emerald-800">
+                        <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                         <span>
                           الإجابة النموذجية الصحيحة: {cleanOptionText(currentQuestion.correct_answer)}
                         </span>
                       </div>
                       {currentQuestion.explanation && (
-                        <p className="text-sm sm:text-base font-bold text-slate-700 leading-relaxed pr-8">
+                        <p className="text-xs sm:text-sm font-medium text-slate-700 leading-relaxed pr-7">
                           💡 الشرح: {currentQuestion.explanation}
                         </p>
                       )}

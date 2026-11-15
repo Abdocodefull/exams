@@ -59,6 +59,118 @@ export interface TeacherUser {
   role: 'admin' | 'teacher';
 }
 
+export interface PPTXTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  strike?: boolean;
+  fontSizePt?: number;
+  color?: string;
+  highlightColor?: string;
+  fontFamily?: string;
+}
+
+export interface PPTXTextParagraph {
+  runs: PPTXTextRun[];
+  align?: 'left' | 'center' | 'right' | 'justify';
+  rtl?: boolean;
+  isBullet?: boolean;
+  bulletChar?: string;
+  bulletAutoNum?: boolean;
+  bulletColor?: string;
+  bulletSizePct?: number;
+  level?: number;
+  spaceBeforePt?: number;
+  spaceAfterPt?: number;
+  lineHeight?: number;
+  marginLeftPx?: number;
+  indentPx?: number;
+  isEmptySpacer?: boolean;
+  spacerHeightPt?: number;
+}
+
+export interface PPTXTableCell {
+  paragraphs: PPTXTextParagraph[];
+  fillColor?: string;
+  borderColor?: string;
+  borderTop?: string;
+  borderRight?: string;
+  borderBottom?: string;
+  borderLeft?: string;
+  verticalAlign?: 'top' | 'middle' | 'bottom';
+  colSpan?: number;
+  rowSpan?: number;
+  paddingPx?: { top: number; right: number; bottom: number; left: number };
+}
+
+export interface PPTXChartSeries {
+  name: string;
+  color: string;
+  values: number[];
+}
+
+export interface PPTXChartData {
+  chartType: 'bar' | 'column' | 'line' | 'pie' | 'doughnut';
+  title?: string;
+  categories: string[];
+  series: PPTXChartSeries[];
+}
+
+export interface PPTXVisualElement {
+  id: string;
+  kind: 'shape' | 'image' | 'table' | 'connector' | 'chart';
+  // Coordinates in percentage (0..100) of the slide width & height
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  rotation?: number;
+  flipH?: boolean;
+  flipV?: boolean;
+  // Shape styling
+  shapeType?: string; // 'rect', 'roundRect', 'ellipse', 'triangle', 'rightArrow', 'line', 'custom', etc.
+  customPathD?: string;
+  customPathViewBox?: string;
+  cornerRadiusPx?: number;
+  cornerRadiusPct?: number;
+  fillColor?: string;
+  fillGradient?: string;
+  fillGradientStops?: { color: string; offsetPct: number }[];
+  fillGradientAngle?: number;
+  fillGradientType?: 'linear' | 'radial';
+  strokeColor?: string;
+  strokeWidthPx?: number;
+  strokeDash?: string;
+  shadow?: boolean;
+  // Text body inside shape
+  paragraphs?: PPTXTextParagraph[];
+  verticalAlign?: 'top' | 'middle' | 'bottom';
+  paddingPx?: { top: number; right: number; bottom: number; left: number };
+  wordWrap?: boolean;
+  // Image properties
+  imageSrc?: string;
+  imageCrop?: { l: number; t: number; r: number; b: number };
+  imageOpacity?: number;
+  // Table properties
+  tableRows?: PPTXTableCell[][];
+  tableColWidthsPct?: number[];
+  tableRowHeightsPct?: number[];
+  tableRtl?: boolean;
+  // Connector arrows & orientation
+  headEnd?: boolean;
+  tailEnd?: boolean;
+  connectorPath?: 'h' | 'v' | 'diag_tl_br' | 'diag_bl_tr';
+  // Chart properties
+  chartData?: PPTXChartData;
+}
+
+export interface PPTXSlideBackground {
+  color?: string;
+  gradient?: string;
+  imageSrc?: string;
+}
+
 export interface PPTXSlide {
   id: string;
   slideNumber: number;
@@ -71,6 +183,9 @@ export interface PPTXSlide {
   notes?: string;
   accentColor?: string;
   layout?: 'title' | 'content' | 'split' | 'hero' | 'table';
+  // True PowerPoint visual representation
+  background?: PPTXSlideBackground;
+  elements?: PPTXVisualElement[];
 }
 
 export interface PPTXPresentation {
@@ -80,4 +195,12 @@ export interface PPTXPresentation {
   slideCount: number;
   slides: PPTXSlide[];
   uploadedAt: string;
+  // Logical slide canvas dimensions (derived from ppt/presentation.xml sldSz or PDF page viewport, default 960x540 for 16:9)
+  slideWidth?: number;
+  slideHeight?: number;
+  // Source format for smart native rendering ('pdf' renders 1:1 via pdfjs-dist, 'images' via full-bleed slides, 'pptx' via OOXML engine)
+  sourceType?: 'builtin' | 'pptx' | 'pdf' | 'images';
+  // True when the original binary ArrayBuffer (.pdf / .pptx) is stored in memory / IndexedDB
+  hasRawBinary?: boolean;
 }
+

@@ -58,6 +58,7 @@ import { CloudSyncModal } from './CloudSyncModal';
 interface AdminDashboardProps {
   onBackToPortal: () => void;
   onOpenQuizAsStudent: (quizId: string) => void;
+  initialOpenBoardQuizId?: string | null;
 }
 
 function parseSmartOptions(rawOptions: any): string[] {
@@ -248,7 +249,8 @@ export function smartParseQuizzesJson(jsonStr: string): any[] {
 
 export const AdminDashboard: React.FC<AdminDashboardProps> = ({ 
   onBackToPortal, 
-  onOpenQuizAsStudent 
+  onOpenQuizAsStudent,
+  initialOpenBoardQuizId = null
 }) => {
   // Auth state
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(api.isAdminLoggedIn());
@@ -259,7 +261,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
   // Active Page in Multi-Page Admin Workspace
   const [activeTab, setActiveTab] = useState<'overview' | 'quizzes' | 'questions' | 'submissions' | 'settings'>('overview');
   const [showOpenBoard, setShowOpenBoard] = useState<boolean>(false);
-  const [openBoardQuizId, setOpenBoardQuizId] = useState<string | null>(null);
+  const [openBoardQuizId, setOpenBoardQuizId] = useState<string | null>(initialOpenBoardQuizId);
   const [openBoardMode, setOpenBoardMode] = useState<'quiz' | 'powerpoint'>('quiz');
 
   // Data states
