@@ -65,7 +65,11 @@ import {
   FolderOpen,
   HelpCircle,
   Table as TableIcon,
-  SlidersHorizontal
+  SlidersHorizontal,
+  Edit3,
+  Cloud,
+  Plus,
+  Loader2
 } from 'lucide-react';
 
 interface OpenBoardStudioProps {
@@ -73,6 +77,7 @@ interface OpenBoardStudioProps {
   allQuestions: Question[];
   initialQuizId?: string | null;
   initialMode?: 'quiz' | 'powerpoint';
+  onQuestionUpdated?: (updated: Question) => void;
   onClose: () => void;
 }
 
@@ -189,6 +194,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   allQuestions,
   initialQuizId,
   initialMode = 'quiz',
+  onQuestionUpdated,
   onClose
 }) => {
   // Mode selection: 'quiz' | 'powerpoint'
@@ -225,10 +231,31 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const [revealedAnswers, setRevealedAnswers] = useState<Record<string, boolean>>({});
   const [curtainHidden, setCurtainHidden] = useState<Record<string, boolean>>({});
 
-  // Passage layout customization
-  const [passageFontSize, setPassageFontSize] = useState<number>(16);
+  // Passage layout customization (delta on top of screen-adaptive base font size)
+  const [passageFontDelta, setPassageFontDelta] = useState<number>(0);
   const [passageSplitRatio, setPassageSplitRatio] = useState<'50-50' | '55-45' | '45-55'>('50-50');
   const [optionsGridMode, setOptionsGridMode] = useState<'grid2x2' | 'stack'>('grid2x2');
+
+  // Responsive stage size measurement (for fluid font & option scaling)
+  const slideBodyRef = useRef<HTMLDivElement>(null);
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1200,
+    h: typeof window !== 'undefined' ? Math.max(420, window.innerHeight - 160) : 640
+  });
+
+  // Live In-Board Question Editing Modal + Cloud Toast
+  const [editingQuestionModalOpen, setEditingQuestionModalOpen] = useState<boolean>(false);
+  const [editTitle, setEditTitle] = useState<string>('');
+  const [editType, setEditType] = useState<string>('verbal_analogy');
+  const [editContent, setEditContent] = useState<string>('');
+  const [editPassage, setEditPassage] = useState<string>('');
+  const [showEditPassageField, setShowEditPassageField] = useState<boolean>(false);
+  const [editOptions, setEditOptions] = useState<string[]>(['', '', '', '']);
+  const [editCorrectIdx, setEditCorrectIdx] = useState<number>(0);
+  const [editExplanation, setEditExplanation] = useState<string>('');
+  const [isSavingQuestion, setIsSavingQuestion] = useState<boolean>(false);
+  const [editQuestionError, setEditQuestionError] = useState<string>('');
+  const [boardToast, setBoardToast] = useState<{ text: string; tone: 'success' | 'warning' } | null>(null);
 
   // OpenBoard Fixed Tool States
   const [activeTool, setActiveTool] = useState<ToolType>('pointer');
@@ -322,13 +349,35 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     };
   }, [activePresentation?.id, activePresentation?.hasRawBinary, activePresentation?.sourceType]);
 
-  // Load questions whenever selectedSourceId changes
+  // Sync updated questions from parent bank without resetting slide index
+  const allQuestionsRef = useRef<Question[]>(allQuestions);
+  allQuestionsRef.current = allQuestions;
+
+  useEffect(() => {
+    const qMap = new Map(allQuestions.map(q => [q.id, q]));
+    setBoardQuestions(prev => {
+      if (prev.length === 0) return prev;
+      let changed = false;
+      const next = prev.map(q => {
+        const fresh = qMap.get(q.id);
+        if (fresh && fresh !== q) {
+          changed = true;
+          return fresh;
+        }
+        return q;
+      });
+      return changed ? next : prev;
+    });
+  }, [allQuestions]);
+
+  // Load questions whenever selectedSourceId or boardMode changes
   useEffect(() => {
     if (boardMode === 'powerpoint') return;
     let isMounted = true;
     const loadSource = async () => {
       setLoadingBoard(true);
       try {
+        const latestAll = allQuestionsRef.current;
         if (selectedSourceId === '__BLANK_BOARD__') {
           if (!isMounted) return;
           setActiveQuiz(null);
@@ -338,7 +387,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         } else if (selectedSourceId === '__ALL_QUESTIONS__') {
           if (!isMounted) return;
           setActiveQuiz(null);
-          setBoardQuestions(allQuestions);
+          setBoardQuestions(latestAll);
           setIsScratchpadMode(false);
           setCurrentIndex(0);
         } else {
@@ -353,13 +402,13 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
             const fallbackQuiz = quizzes.find(q => q.id === selectedSourceId) || null;
             setActiveQuiz(fallbackQuiz);
             if (fallbackQuiz) {
-              const qMap = new Map(allQuestions.map(q => [q.id, q]));
+              const qMap = new Map(latestAll.map(q => [q.id, q]));
               const matched = fallbackQuiz.questionIds
                 .map(id => qMap.get(id))
                 .filter(Boolean) as Question[];
               setBoardQuestions(matched);
             } else {
-              setBoardQuestions(allQuestions);
+              setBoardQuestions(latestAll);
             }
             setCurrentIndex(0);
           }
@@ -374,7 +423,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [selectedSourceId, quizzes, allQuestions, boardMode]);
+  }, [selectedSourceId, quizzes, boardMode]);
 
   // Fullscreen event listener to sync state with Escape key / F11
   useEffect(() => {
@@ -405,10 +454,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   // Keyboard navigation shortcuts (ArrowRight, ArrowLeft, Space)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger shortcuts if typing inside an input or textarea
+      if (editingQuestionModalOpen) {
+        if (e.key === 'Escape') setEditingQuestionModalOpen(false);
+        return;
+      }
+
+      // Don't trigger shortcuts if typing inside an input, textarea, or select
       if (
         e.target instanceof HTMLInputElement ||
         e.target instanceof HTMLTextAreaElement ||
+        e.target instanceof HTMLSelectElement ||
         (e.target as HTMLElement).isContentEditable
       ) {
         return;
@@ -451,7 +506,30 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [boardMode, pptxSlideIndex, activePresentation, currentIndex, boardQuestions]);
+  }, [boardMode, pptxSlideIndex, activePresentation, currentIndex, boardQuestions, editingQuestionModalOpen]);
+
+  // Measure live slide stage dimensions so font size & options adapt smoothly to screen space
+  useEffect(() => {
+    const measureStage = () => {
+      const el = slideBodyRef.current;
+      if (!el) return;
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w > 0 && h > 0) {
+        setStageSize(prev => (prev.w === w && prev.h === h ? prev : { w, h }));
+      }
+    };
+    measureStage();
+    const observer = new ResizeObserver(measureStage);
+    if (slideBodyRef.current) {
+      observer.observe(slideBodyRef.current);
+    }
+    window.addEventListener('resize', measureStage);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', measureStage);
+    };
+  }, [loadingBoard, boardMode, isFullscreen, isBottomToolbarCollapsed]);
 
   // Timer interval
   useEffect(() => {
@@ -463,6 +541,152 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   }, [timerRunning]);
 
   const currentQuestion: Question | null = boardQuestions[currentIndex] || null;
+
+  // Compute screen-adaptive typography & option card sizing based on available board dimensions and question density
+  const adaptiveLayout = useMemo(() => {
+    const w = stageSize.w || 1024;
+    const h = stageSize.h || 600;
+    const qLen = currentQuestion?.content?.trim().length || 0;
+    const opts = currentQuestion?.options || [];
+    const maxOptLen = opts.length > 0 ? Math.max(...opts.map(o => cleanOptionText(o).length)) : 12;
+    const optCount = opts.length || 4;
+
+    const qDensityFactor = qLen > 220 ? 0.72 : qLen > 140 ? 0.84 : qLen > 75 ? 0.94 : 1.08;
+    const optDensityFactor = maxOptLen > 70 ? 0.76 : maxOptLen > 42 ? 0.88 : maxOptLen > 24 ? 0.96 : 1.06;
+    const rowFactor = optCount > 4 || optionsGridMode === 'stack' ? 0.88 : 1;
+
+    const questionFontPx = Math.round(
+      Math.max(18, Math.min(54, Math.min(w * 0.036, h * 0.068) * qDensityFactor))
+    );
+    const kickerFontPx = Math.round(Math.max(12, Math.min(22, Math.min(w * 0.015, h * 0.026))));
+    const optionFontPx = Math.round(
+      Math.max(14, Math.min(34, Math.min(w * 0.024, h * 0.044) * optDensityFactor * rowFactor))
+    );
+    const badgeSizePx = Math.round(Math.max(30, Math.min(54, optionFontPx * 1.65)));
+    const badgeFontPx = Math.round(Math.max(13, Math.min(24, optionFontPx * 0.88)));
+    const optionPadY = Math.round(Math.max(9, Math.min(24, h * 0.024 * rowFactor)));
+    const optionPadX = Math.round(Math.max(12, Math.min(28, w * 0.018)));
+    const gridGapPx = Math.round(Math.max(10, Math.min(26, Math.min(w * 0.016, h * 0.026))));
+    const sectionGapPx = Math.round(Math.max(14, Math.min(34, h * 0.036)));
+    const containerMaxW = Math.round(Math.max(760, Math.min(1440, w * 0.92)));
+    const explanationFontPx = Math.round(Math.max(13, Math.min(22, optionFontPx * 0.8)));
+
+    const pLen = currentQuestion?.passage?.trim().length || 0;
+    const passageDensity = pLen > 900 ? 0.86 : pLen > 500 ? 0.94 : 1.04;
+    const splitBasePassagePx = Math.round(
+      Math.max(13, Math.min(24, Math.min(w * 0.016, h * 0.032) * passageDensity))
+    );
+    const splitQuestionPx = Math.round(
+      Math.max(16, Math.min(34, Math.min(w * 0.022, h * 0.044) * qDensityFactor))
+    );
+    const splitOptionPx = Math.round(
+      Math.max(13, Math.min(24, Math.min(w * 0.016, h * 0.032) * optDensityFactor))
+    );
+    const splitBadgePx = Math.round(Math.max(28, Math.min(42, splitOptionPx * 1.65)));
+    const splitOptionPadY = Math.round(Math.max(8, Math.min(18, h * 0.018)));
+
+    return {
+      questionFontPx,
+      kickerFontPx,
+      optionFontPx,
+      badgeSizePx,
+      badgeFontPx,
+      optionPadY,
+      optionPadX,
+      gridGapPx,
+      sectionGapPx,
+      containerMaxW,
+      explanationFontPx,
+      splitBasePassagePx,
+      splitQuestionPx,
+      splitOptionPx,
+      splitBadgePx,
+      splitOptionPadY
+    };
+  }, [stageSize.w, stageSize.h, currentQuestion, optionsGridMode]);
+
+  const effectivePassageFontPx = Math.max(12, Math.min(34, adaptiveLayout.splitBasePassagePx + passageFontDelta));
+
+  const showBoardToast = (text: string, tone: 'success' | 'warning' = 'success') => {
+    setBoardToast({ text, tone });
+    setTimeout(() => {
+      setBoardToast(prev => (prev?.text === text ? null : prev));
+    }, 3500);
+  };
+
+  const openEditCurrentQuestionModal = () => {
+    if (!currentQuestion) return;
+    const opts = currentQuestion.options.length > 0 ? [...currentQuestion.options] : ['أ. ', 'ب. ', 'ج. ', 'د. '];
+    const matchedCorrectIdx = opts.findIndex(opt =>
+      isAnswerCorrect(opt, currentQuestion.correct_answer, opts)
+    );
+    setEditTitle(currentQuestion.title || 'سؤال');
+    setEditType(currentQuestion.question_type || 'general');
+    setEditContent(currentQuestion.content || '');
+    setEditPassage(currentQuestion.passage || '');
+    setShowEditPassageField(Boolean(currentQuestion.passage?.trim()) || currentQuestion.question_type === 'reading_comprehension');
+    setEditOptions(opts);
+    setEditCorrectIdx(matchedCorrectIdx >= 0 ? matchedCorrectIdx : 0);
+    setEditExplanation(currentQuestion.explanation || '');
+    setEditQuestionError('');
+    setEditingQuestionModalOpen(true);
+  };
+
+  const handleSaveEditedQuestion = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentQuestion) return;
+
+    const cleanContent = editContent.trim();
+    if (!cleanContent) {
+      setEditQuestionError('الرجاء كتابة نص السؤال.');
+      return;
+    }
+
+    const cleanedOptions = editOptions.map(o => o.trim()).filter(Boolean);
+    if (cleanedOptions.length < 2) {
+      setEditQuestionError('الرجاء كتابة خيارين على الأقل.');
+      return;
+    }
+
+    // Resolve chosen correct option cleanly even if empty slots before it were filtered out
+    const chosenRaw = editOptions[editCorrectIdx]?.trim() || cleanedOptions[0];
+    const correctAnswer = cleanedOptions.includes(chosenRaw) ? chosenRaw : cleanedOptions[0];
+
+    setIsSavingQuestion(true);
+    setEditQuestionError('');
+
+    try {
+      const updates: Partial<Question> = {
+        title: editTitle.trim() || currentQuestion.title || 'سؤال',
+        question_type: editType,
+        content: cleanContent,
+        options: cleanedOptions,
+        correct_answer: correctAnswer,
+        explanation: editExplanation.trim(),
+        passage: editPassage.trim()
+      };
+
+      const { question: savedQ, cloudSaved } = await api.updateQuestionWithCloudStatus(
+        currentQuestion.id,
+        updates
+      );
+
+      const finalQuestion: Question = savedQ || { ...currentQuestion, ...updates };
+      setBoardQuestions(prev => prev.map(q => (q.id === finalQuestion.id ? finalQuestion : q)));
+      onQuestionUpdated?.(finalQuestion);
+      setEditingQuestionModalOpen(false);
+
+      if (cloudSaved) {
+        showBoardToast('تم حفظ تعديلات السؤال في بنك الأسئلة السحابي بنجاح ☁️', 'success');
+      } else {
+        showBoardToast('تم حفظ التعديل على السبورة محلياً (تعذر الوصول للسحابة حالياً)', 'warning');
+      }
+    } catch (err: any) {
+      setEditQuestionError(err?.message || 'حدث خطأ أثناء حفظ التعديلات.');
+    } finally {
+      setIsSavingQuestion(false);
+    }
+  };
 
   // Slide Key calculation for saving canvas drawings per slide
   const slideKey = useMemo(() => {
@@ -1258,6 +1482,17 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                         {isScratchpadMode ? 'العودة للسؤال' : 'مسودة حل'}
                       </span>
                     </button>
+
+                    {/* Edit Current Question (Cloud Sync) */}
+                    <button
+                      type="button"
+                      onClick={openEditCurrentQuestionModal}
+                      className="px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 cursor-pointer transition border bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-amber-300 border-slate-700 hover:border-amber-300"
+                      title="تعديل هذا السؤال وحفظ التغيير في بنك الأسئلة السحابي"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                      <span className="hidden lg:inline">تعديل السؤال</span>
+                    </button>
                   </>
                 )}
               </div>
@@ -1593,10 +1828,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
             {/* Slide Body Content */}
             <div
+              ref={slideBodyRef}
               className={`relative z-10 flex-1 min-h-0 flex flex-col justify-center ${
                 boardMode === 'powerpoint' && !isScratchpadMode
                   ? 'overflow-hidden p-1'
-                  : 'overflow-y-auto px-6 sm:px-12 lg:px-14 py-2.5'
+                  : 'overflow-y-auto px-4 sm:px-8 lg:px-12 py-2.5 sm:py-4'
               }`}
             >
               {isScratchpadMode ? (
@@ -1650,7 +1886,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 /* ============================================================= */
                 /* SPLIT SCREEN FOR READING COMPREHENSION PASSAGE                */
                 /* ============================================================= */
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 items-stretch h-full max-h-[calc(100vh-200px)]">
+                <div
+                  style={{ gap: `${adaptiveLayout.gridGapPx}px` }}
+                  className="grid grid-cols-1 lg:grid-cols-12 items-stretch h-full min-h-0"
+                >
                   {/* RIGHT COLUMN: Reading Comprehension Passage */}
                   <div
                     className={`${
@@ -1659,12 +1898,12 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                         : passageSplitRatio === '45-55'
                         ? 'lg:col-span-5'
                         : 'lg:col-span-6'
-                    } flex flex-col rounded-3xl border-2 ${
+                    } flex flex-col min-h-0 rounded-3xl border-2 ${
                       isDarkBg ? 'bg-slate-800/80 border-slate-700' : 'bg-white/90 border-[#e2dcd3] shadow-md'
                     } overflow-hidden`}
                   >
                     <div
-                      className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 flex-wrap ${
+                      className={`px-4 py-2.5 border-b flex items-center justify-between gap-2 flex-wrap shrink-0 ${
                         isDarkBg ? 'bg-slate-800 border-slate-700' : 'bg-[#fdf8f0] border-[#ebe4da]'
                       }`}
                     >
@@ -1683,7 +1922,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                       <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => setPassageFontSize(s => Math.min(24, s + 2))}
+                          onClick={() => setPassageFontDelta(d => Math.min(12, d + 2))}
                           className="px-2 py-0.5 rounded-lg bg-black/5 hover:bg-black/10 text-xs font-bold cursor-pointer"
                           title="تكبير خط القطعة"
                         >
@@ -1691,7 +1930,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setPassageFontSize(s => Math.max(12, s - 2))}
+                          onClick={() => setPassageFontDelta(d => Math.max(-6, d - 2))}
                           className="px-2 py-0.5 rounded-lg bg-black/5 hover:bg-black/10 text-xs font-bold cursor-pointer"
                           title="تصغير خط القطعة"
                         >
@@ -1700,10 +1939,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                       </div>
                     </div>
 
-                    <div className="flex-1 p-5 overflow-y-auto">
+                    <div className="flex-1 p-4 sm:p-5 overflow-y-auto">
                       <p
-                        style={{ fontSize: `${passageFontSize}px` }}
-                        className={`font-medium leading-loose text-justify ${
+                        style={{ fontSize: `${effectivePassageFontPx}px` }}
+                        className={`font-medium leading-loose text-justify transition-[font-size] duration-150 ${
                           isDarkBg ? 'text-slate-200' : 'text-[#2e2e2e]'
                         }`}
                       >
@@ -1713,7 +1952,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                     {siblingPassageQuestions.length > 1 && (
                       <div
-                        className={`p-2.5 border-t flex items-center gap-2 overflow-x-auto ${
+                        className={`p-2.5 border-t flex items-center gap-2 overflow-x-auto shrink-0 ${
                           isDarkBg ? 'bg-slate-900/80 border-slate-700' : 'bg-[#f7f3ed] border-[#ebe4da]'
                         }`}
                       >
@@ -1743,20 +1982,25 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                   {/* LEFT COLUMN: Question Content & Options */}
                   <div
+                    style={{ gap: `${Math.round(adaptiveLayout.gridGapPx * 0.85)}px` }}
                     className={`${
                       passageSplitRatio === '55-45'
                         ? 'lg:col-span-5'
                         : passageSplitRatio === '45-55'
                         ? 'lg:col-span-7'
                         : 'lg:col-span-6'
-                    } flex flex-col justify-between space-y-3`}
+                    } flex flex-col justify-between min-h-0 overflow-y-auto`}
                   >
                     <div className="space-y-2">
-                      <span className="text-xs sm:text-sm font-bold text-[#f59e0b] block tracking-wide">
+                      <span
+                        style={{ fontSize: `${Math.max(11, adaptiveLayout.kickerFontPx - 2)}px` }}
+                        className="font-bold text-[#f59e0b] block tracking-wide"
+                      >
                         {getCategoryKicker(currentQuestion.question_type)}
                       </span>
                       <h2
-                        className={`text-lg sm:text-xl lg:text-2xl font-bold leading-relaxed ${
+                        style={{ fontSize: `${adaptiveLayout.splitQuestionPx}px` }}
+                        className={`font-bold leading-relaxed transition-[font-size] duration-150 ${
                           isDarkBg ? 'text-white' : 'text-[#3f3f3f]'
                         }`}
                       >
@@ -1776,9 +2020,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                       </div>
                     ) : (
                       <div
+                        style={{ gap: `${Math.max(8, Math.round(adaptiveLayout.gridGapPx * 0.75))}px` }}
                         className={`grid ${
                           optionsGridMode === 'grid2x2' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
-                        } gap-3`}
+                        }`}
                       >
                         {currentQuestion.options.map((rawOption, optIdx) => {
                           const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
@@ -1811,15 +2056,30 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                                   [currentQuestion.id]: rawOption
                                 }))
                               }
-                              className={`group relative rounded-2xl border-2 px-3.5 py-2.5 flex items-center justify-between gap-2.5 transition cursor-pointer ${cardClasses} ${
+                              style={{
+                                paddingTop: `${adaptiveLayout.splitOptionPadY}px`,
+                                paddingBottom: `${adaptiveLayout.splitOptionPadY}px`,
+                                paddingInline: `${Math.max(10, Math.round(adaptiveLayout.optionPadX * 0.78))}px`
+                              }}
+                              className={`group relative rounded-2xl border-2 flex items-center justify-between gap-2.5 transition cursor-pointer ${cardClasses} ${
                                 isEliminated ? 'opacity-30 line-through grayscale' : ''
                               }`}
                             >
                               <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                                <span className={`w-8 h-8 rounded-xl flex items-center justify-center font-bold text-sm sm:text-base shrink-0 ${badgeClasses}`}>
+                                <span
+                                  style={{
+                                    width: `${adaptiveLayout.splitBadgePx}px`,
+                                    height: `${adaptiveLayout.splitBadgePx}px`,
+                                    fontSize: `${Math.max(12, Math.round(adaptiveLayout.splitOptionPx * 0.9))}px`
+                                  }}
+                                  className={`rounded-xl flex items-center justify-center font-bold shrink-0 ${badgeClasses}`}
+                                >
                                   {letter}
                                 </span>
-                                <span className="text-sm sm:text-base font-semibold leading-snug break-words">
+                                <span
+                                  style={{ fontSize: `${adaptiveLayout.splitOptionPx}px` }}
+                                  className="font-semibold leading-snug break-words"
+                                >
                                   {cleanText}
                                 </span>
                               </div>
@@ -1842,13 +2102,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                     {/* Revealed Answer explanation */}
                     {revealedAnswers[currentQuestion.id] && (
-                      <div className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1 shadow-sm animate-in fade-in">
-                        <div className="flex items-center gap-2 font-bold text-xs sm:text-sm text-emerald-800">
+                      <div
+                        style={{ fontSize: `${Math.max(12, adaptiveLayout.splitOptionPx - 2)}px` }}
+                        className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1 shadow-sm animate-in fade-in"
+                      >
+                        <div className="flex items-center gap-2 font-bold text-emerald-800">
                           <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                           <span>الإجابة النموذجية الصحيحة: {cleanOptionText(currentQuestion.correct_answer)}</span>
                         </div>
                         {currentQuestion.explanation && (
-                          <p className="text-xs sm:text-sm font-medium text-slate-700 leading-relaxed pr-6">
+                          <p className="font-medium text-slate-700 leading-relaxed pr-6">
                             💡 الشرح: {currentQuestion.explanation}
                           </p>
                         )}
@@ -1858,15 +2121,25 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 </div>
               ) : (
                 /* ============================================================= */
-                /* STANDARD 2x2 QUESTION SLIDE (VERBAL ANALOGY / QUANTITATIVE)   */
+                /* STANDARD 2x2 QUESTION SLIDE (SCREEN-ADAPTIVE RESPONSIVE)      */
                 /* ============================================================= */
-                <div className="w-full max-w-5xl mx-auto space-y-5 sm:space-y-6 py-3">
+                <div
+                  style={{
+                    maxWidth: `${adaptiveLayout.containerMaxW}px`,
+                    gap: `${adaptiveLayout.sectionGapPx}px`
+                  }}
+                  className="w-full mx-auto flex flex-col py-2"
+                >
                   <div className="text-right space-y-2">
-                    <span className="text-sm sm:text-base font-bold text-[#f59e0b] block tracking-wide">
+                    <span
+                      style={{ fontSize: `${adaptiveLayout.kickerFontPx}px` }}
+                      className="font-bold text-[#f59e0b] block tracking-wide"
+                    >
                       {getCategoryKicker(currentQuestion.question_type)}
                     </span>
                     <h1
-                      className={`text-2xl sm:text-3xl lg:text-4xl font-bold leading-snug font-['IBM_Plex_Sans_Arabic','Tajawal',sans-serif] ${
+                      style={{ fontSize: `${adaptiveLayout.questionFontPx}px` }}
+                      className={`font-bold leading-snug font-['IBM_Plex_Sans_Arabic','Tajawal',sans-serif] transition-[font-size] duration-150 ${
                         isDarkBg ? 'text-white' : 'text-[#3f3f3f]'
                       }`}
                     >
@@ -1887,9 +2160,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                     </div>
                   ) : (
                     <div
+                      style={{ gap: `${adaptiveLayout.gridGapPx}px` }}
                       className={`grid ${
                         optionsGridMode === 'grid2x2' ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'
-                      } gap-4 sm:gap-5`}
+                      }`}
                     >
                       {currentQuestion.options.map((rawOption, optIdx) => {
                         const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
@@ -1923,17 +2197,30 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                                 [currentQuestion.id]: rawOption
                               }))
                             }
-                            className={`group relative rounded-2xl border-2 px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3 transition cursor-pointer ${cardClasses} ${
+                            style={{
+                              paddingTop: `${adaptiveLayout.optionPadY}px`,
+                              paddingBottom: `${adaptiveLayout.optionPadY}px`,
+                              paddingInline: `${adaptiveLayout.optionPadX}px`
+                            }}
+                            className={`group relative rounded-2xl border-2 flex items-center justify-between gap-3 transition cursor-pointer ${cardClasses} ${
                               isEliminated ? 'opacity-35 line-through grayscale' : ''
                             }`}
                           >
                             <div className="flex items-center gap-3 sm:gap-4 flex-1 min-w-0">
                               <span
-                                className={`w-9 h-9 sm:w-10 sm:h-10 rounded-xl flex items-center justify-center font-bold text-base sm:text-lg shrink-0 transition ${badgeClasses}`}
+                                style={{
+                                  width: `${adaptiveLayout.badgeSizePx}px`,
+                                  height: `${adaptiveLayout.badgeSizePx}px`,
+                                  fontSize: `${adaptiveLayout.badgeFontPx}px`
+                                }}
+                                className={`rounded-xl flex items-center justify-center font-bold shrink-0 transition ${badgeClasses}`}
                               >
                                 {letter}
                               </span>
-                              <span className="text-base sm:text-xl font-semibold leading-snug break-words">
+                              <span
+                                style={{ fontSize: `${adaptiveLayout.optionFontPx}px` }}
+                                className="font-semibold leading-snug break-words transition-[font-size] duration-150"
+                              >
                                 {cleanText}
                               </span>
                             </div>
@@ -1956,15 +2243,18 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                   {/* Revealed Explanation Banner */}
                   {revealedAnswers[currentQuestion.id] && (
-                    <div className="p-4 sm:p-5 rounded-3xl bg-emerald-50/95 border-2 border-emerald-400 text-emerald-950 space-y-1.5 shadow-md animate-in fade-in duration-150">
-                      <div className="flex items-center gap-2 font-bold text-sm sm:text-base text-emerald-800">
+                    <div
+                      style={{ fontSize: `${adaptiveLayout.explanationFontPx}px` }}
+                      className="p-4 sm:p-5 rounded-3xl bg-emerald-50/95 border-2 border-emerald-400 text-emerald-950 space-y-1.5 shadow-md animate-in fade-in duration-150"
+                    >
+                      <div className="flex items-center gap-2 font-bold text-emerald-800">
                         <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
                         <span>
                           الإجابة النموذجية الصحيحة: {cleanOptionText(currentQuestion.correct_answer)}
                         </span>
                       </div>
                       {currentQuestion.explanation && (
-                        <p className="text-xs sm:text-sm font-medium text-slate-700 leading-relaxed pr-7">
+                        <p className="font-medium text-slate-700 leading-relaxed pr-7">
                           💡 الشرح: {currentQuestion.explanation}
                         </p>
                       )}
@@ -2373,6 +2663,244 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
           </div>
         )}
       </div>
+
+      {/* ===================================================================== */}
+      {/* IN-BOARD CLOUD TOAST NOTIFICATION (VISIBLE EVEN IN FULLSCREEN)        */}
+      {/* ===================================================================== */}
+      {boardToast && (
+        <div
+          className={`fixed top-16 left-1/2 -translate-x-1/2 z-50 px-5 py-2.5 rounded-2xl shadow-2xl border text-xs sm:text-sm font-black flex items-center gap-2 animate-in fade-in duration-150 ${
+            boardToast.tone === 'success'
+              ? 'bg-emerald-600 text-white border-emerald-400'
+              : 'bg-amber-500 text-slate-950 border-amber-300'
+          }`}
+        >
+          <Cloud className="w-4 h-4 shrink-0" />
+          <span>{boardToast.text}</span>
+        </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* LIVE QUESTION EDIT MODAL (SAVES DIRECTLY TO CLOUD QUESTION BANK)      */}
+      {/* ===================================================================== */}
+      {editingQuestionModalOpen && currentQuestion && (
+        <div
+          onClick={() => !isSavingQuestion && setEditingQuestionModalOpen(false)}
+          className="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            className="w-full max-w-2xl bg-slate-900 text-white border border-slate-700 rounded-3xl shadow-2xl overflow-hidden my-auto"
+          >
+            <div className="px-5 py-4 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center text-amber-400">
+                  <Edit3 className="w-4 h-4" />
+                </div>
+                <div>
+                  <h3 className="font-black text-sm sm:text-base text-white">
+                    تعديل السؤال وحفظه في بنك الأسئلة السحابي
+                  </h3>
+                  <p className="text-[11px] text-slate-400 font-semibold flex items-center gap-1">
+                    <Cloud className="w-3 h-3 text-sky-400" />
+                    <span>ينعكس التعديل فوراً على السبورة وفي قاعدة البيانات السحابية</span>
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={isSavingQuestion}
+                onClick={() => setEditingQuestionModalOpen(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-700 cursor-pointer transition"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedQuestion} className="p-5 space-y-4 max-h-[78vh] overflow-y-auto">
+              {editQuestionError && (
+                <div className="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-bold">
+                  ⚠️ {editQuestionError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">قسم السؤال</label>
+                  <select
+                    value={editType}
+                    onChange={e => setEditType(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                  >
+                    <option value="verbal_analogy">التناظر اللفظي</option>
+                    <option value="sentence_completion">إكمال الجمل</option>
+                    <option value="contextual_error">الخطأ السياقي</option>
+                    <option value="reading_comprehension">استيعاب المقروء</option>
+                    <option value="quantitative">القسم الكمي</option>
+                    <option value="general">قسم عام</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">عنوان مختصر</label>
+                  <input
+                    type="text"
+                    value={editTitle}
+                    onChange={e => setEditTitle(e.target.value)}
+                    placeholder="مثال: سؤال تناظر"
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm font-bold text-white focus:outline-none focus:border-amber-400"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="text-xs font-bold text-slate-300">نص السؤال</label>
+                  {!showEditPassageField && (
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassageField(true)}
+                      className="text-[11px] font-bold text-amber-400 hover:text-amber-300 cursor-pointer"
+                    >
+                      + إضافة قطعة قرائية
+                    </button>
+                  )}
+                </div>
+                <textarea
+                  rows={3}
+                  value={editContent}
+                  onChange={e => setEditContent(e.target.value)}
+                  placeholder="اكتب نص السؤال هنا..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-bold text-white focus:outline-none focus:border-amber-400 leading-relaxed"
+                />
+              </div>
+
+              {showEditPassageField && (
+                <div>
+                  <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                    القطعة القرائية (اختياري)
+                  </label>
+                  <textarea
+                    rows={4}
+                    value={editPassage}
+                    onChange={e => setEditPassage(e.target.value)}
+                    placeholder="اكتب نص قطعة استيعاب المقروء هنا..."
+                    className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs sm:text-sm font-medium text-slate-100 focus:outline-none focus:border-amber-400 leading-relaxed"
+                  />
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-center justify-between mb-2">
+                  <label className="text-xs font-bold text-slate-300">
+                    الخيارات (اختر الدائرة بجانب الإجابة الصحيحة)
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => setEditOptions(prev => [...prev, ''])}
+                    className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-400 text-[11px] font-bold flex items-center gap-1 cursor-pointer border border-slate-700"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>إضافة خيار</span>
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {editOptions.map((opt, idx) => {
+                    const isMarkedCorrect = editCorrectIdx === idx;
+                    const optLetters = ['أ', 'ب', 'ج', 'د', 'هـ', 'و'];
+                    return (
+                      <div key={idx} className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditCorrectIdx(idx)}
+                          className={`w-8 h-8 rounded-xl border flex items-center justify-center font-black text-xs shrink-0 cursor-pointer transition ${
+                            isMarkedCorrect
+                              ? 'bg-emerald-500 border-emerald-400 text-white shadow-sm'
+                              : 'bg-slate-800 border-slate-700 text-slate-400 hover:border-emerald-400'
+                          }`}
+                          title="تحديد كإجابة صحيحة"
+                        >
+                          {isMarkedCorrect ? <Check className="w-4 h-4" /> : optLetters[idx] || idx + 1}
+                        </button>
+                        <input
+                          type="text"
+                          value={opt}
+                          onChange={e =>
+                            setEditOptions(prev => prev.map((v, i) => (i === idx ? e.target.value : v)))
+                          }
+                          placeholder={`نص الخيار ${optLetters[idx] || idx + 1}`}
+                          className={`flex-1 bg-slate-950 border rounded-xl px-3 py-2 text-xs sm:text-sm font-semibold text-white focus:outline-none ${
+                            isMarkedCorrect
+                              ? 'border-emerald-500/70 focus:border-emerald-400'
+                              : 'border-slate-700 focus:border-amber-400'
+                          }`}
+                        />
+                        {editOptions.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditOptions(prev => prev.filter((_, i) => i !== idx));
+                              setEditCorrectIdx(prevIdx =>
+                                prevIdx === idx ? 0 : prevIdx > idx ? prevIdx - 1 : prevIdx
+                              );
+                            }}
+                            className="p-2 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-400 cursor-pointer transition"
+                            title="حذف الخيار"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-slate-300 mb-1.5">
+                  تفسير وشرح الإجابة (اختياري)
+                </label>
+                <textarea
+                  rows={2}
+                  value={editExplanation}
+                  onChange={e => setEditExplanation(e.target.value)}
+                  placeholder="اكتب شرح الحل الذي يظهر عند الضغط على إظهار الحل..."
+                  className="w-full bg-slate-950 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-medium text-slate-100 focus:outline-none focus:border-amber-400 leading-relaxed"
+                />
+              </div>
+
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-end gap-2.5">
+                <button
+                  type="button"
+                  disabled={isSavingQuestion}
+                  onClick={() => setEditingQuestionModalOpen(false)}
+                  className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs sm:text-sm font-bold cursor-pointer transition"
+                >
+                  إلغاء
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSavingQuestion}
+                  className="px-5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 disabled:opacity-60 text-slate-950 text-xs sm:text-sm font-black flex items-center gap-2 cursor-pointer transition shadow-md"
+                >
+                  {isSavingQuestion ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>جارٍ الحفظ سحابياً...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Cloud className="w-4 h-4" />
+                      <span>حفظ في بنك الأسئلة السحابي</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -2050,6 +2050,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({
           allQuestions={questions}
           initialQuizId={openBoardQuizId}
           initialMode={openBoardMode}
+          onQuestionUpdated={updatedQ => {
+            setQuestions(prev => {
+              const exists = prev.some(q => q.id === updatedQ.id);
+              return exists ? prev.map(q => (q.id === updatedQ.id ? updatedQ : q)) : [updatedQ, ...prev];
+            });
+          }}
           onClose={() => setShowOpenBoard(false)}
         />
       )}

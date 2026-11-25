@@ -400,7 +400,37 @@ export const api = {
     return newQ;
   },
 
-  async updateQuestion(id: string, updates: Partial<Question>): Promise<Question | null> {
+  async updateQuestionWithCloudStatus(
+    id: string,
+    updates: Partial<Question>
+  ): Promise<{ question: Question | null; cloudSaved: boolean; error?: string }> {
+    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+    const existing = current.find(q => q.id === id);
+    const mergedLocal: Question = existing
+      ? { ...existing, ...updates, id }
+      : {
+          id,
+          question_type: updates.question_type || 'general',
+          title: updates.title || 'سؤال',
+          content: updates.content || '',
+          options: Array.isArray(updates.options) ? updates.options : [],
+          correct_answer: updates.correct_answer || '',
+          explanation: updates.explanation || '',
+          passage: updates.passage || '',
+          passage_title: updates.passage_title,
+          passage_category: updates.passage_category,
+          created_at: updates.created_at || new Date().toISOString()
+        };
+
+    const syncLocalList = (savedQ: Question) => {
+      const latest = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
+      const existsInLocal = latest.some(q => q.id === id);
+      setLocal(
+        LS_QUESTIONS,
+        existsInLocal ? latest.map(q => (q.id === id ? savedQ : q)) : [savedQ, ...latest]
+      );
+    };
+
     if (getApiConfig().mode === 'rest_api') {
       try {
         const res = await fetch(`${getRestBaseUrl()}/questions/${id}`, {
@@ -410,16 +440,20 @@ export const api = {
         });
         if (res.ok) {
           const updated = await res.json();
-          const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-          setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
-          return updated;
+          syncLocalList(updated);
+          return { question: updated, cloudSaved: true };
         }
-      } catch (e) {
+        syncLocalList(mergedLocal);
+        return { question: mergedLocal, cloudSaved: false, error: `HTTP ${res.status}` };
+      } catch (e: any) {
         console.warn('REST API update question error:', e);
+        syncLocalList(mergedLocal);
+        return { question: mergedLocal, cloudSaved: false, error: e?.message };
       }
     } else {
       try {
-        const dbUpdates: any = {};
+        // Use core schema columns present in Supabase `questions` table
+        const dbUpdates: Record<string, any> = {};
         if (updates.title !== undefined) dbUpdates.title = updates.title;
         if (updates.content !== undefined) dbUpdates.content = updates.content;
         if (updates.question_type !== undefined) dbUpdates.question_type = updates.question_type;
@@ -427,8 +461,6 @@ export const api = {
         if (updates.correct_answer !== undefined) dbUpdates.correct_answer = updates.correct_answer;
         if (updates.explanation !== undefined) dbUpdates.explanation = updates.explanation;
         if (updates.passage !== undefined) dbUpdates.passage = updates.passage;
-        if (updates.passage_title !== undefined) dbUpdates.passage_title = updates.passage_title;
-        if (updates.passage_category !== undefined) dbUpdates.passage_category = updates.passage_category;
 
         const { data, error } = await supabase
           .from('questions')
@@ -438,23 +470,62 @@ export const api = {
           .maybeSingle();
 
         if (!error && data) {
-          const updated = mapDbToQuestion(data);
-          const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-          setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
-          return updated;
+          const updated: Question = {
+            ...mapDbToQuestion(data),
+            passage_title: mergedLocal.passage_title,
+            passage_category: mergedLocal.passage_category
+          };
+          syncLocalList(updated);
+          return { question: updated, cloudSaved: true };
         }
-      } catch (e) {
+
+        if (!error && !data) {
+          // Row didn't exist in Supabase yet (e.g. initial or local question) -> upsert it to cloud
+          const rowToUpsert = {
+            id: mergedLocal.id,
+            question_type: mergedLocal.question_type,
+            title: mergedLocal.title,
+            content: mergedLocal.content,
+            options: mergedLocal.options,
+            correct_answer: mergedLocal.correct_answer,
+            explanation: mergedLocal.explanation || '',
+            passage: mergedLocal.passage || '',
+            created_at: mergedLocal.created_at || new Date().toISOString()
+          };
+          const { data: upData, error: upErr } = await supabase
+            .from('questions')
+            .upsert(rowToUpsert, { onConflict: 'id' })
+            .select()
+            .maybeSingle();
+
+          if (!upErr) {
+            const updated: Question = upData
+              ? {
+                  ...mapDbToQuestion(upData),
+                  passage_title: mergedLocal.passage_title,
+                  passage_category: mergedLocal.passage_category
+                }
+              : mergedLocal;
+            syncLocalList(updated);
+            return { question: updated, cloudSaved: true };
+          }
+          syncLocalList(mergedLocal);
+          return { question: mergedLocal, cloudSaved: false, error: upErr.message };
+        }
+
+        syncLocalList(mergedLocal);
+        return { question: mergedLocal, cloudSaved: false, error: error?.message };
+      } catch (e: any) {
         console.warn('Supabase update question error:', e);
+        syncLocalList(mergedLocal);
+        return { question: mergedLocal, cloudSaved: false, error: e?.message };
       }
     }
+  },
 
-    // Local fallback
-    const current = getLocal<Question[]>(LS_QUESTIONS, INITIAL_QUESTIONS);
-    const existing = current.find(q => q.id === id);
-    if (!existing) return null;
-    const updated: Question = { ...existing, ...updates };
-    setLocal(LS_QUESTIONS, current.map(q => q.id === id ? updated : q));
-    return updated;
+  async updateQuestion(id: string, updates: Partial<Question>): Promise<Question | null> {
+    const res = await this.updateQuestionWithCloudStatus(id, updates);
+    return res.question;
   },
 
   async deleteQuestion(id: string): Promise<boolean> {
