@@ -69,7 +69,9 @@ import {
   Edit3,
   Cloud,
   Plus,
-  Loader2
+  Loader2,
+  GripVertical,
+  GripHorizontal
 } from 'lucide-react';
 
 interface OpenBoardStudioProps {
@@ -94,6 +96,7 @@ type ToolType =
   | 'text';
 
 type BoardBackground = 'qudrat' | 'white' | 'grid' | 'lined' | 'dark';
+type DockEdge = 'bottom' | 'right' | 'left' | 'top';
 
 interface Point {
   x: number;
@@ -265,8 +268,17 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const [zoomLevel, setZoomLevel] = useState<number>(100);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(false);
 
-  // Bottom Fixed Toolbar popup & collapse state
+  // Bottom Fixed Toolbar popup, collapse, drag & 4-edge adaptive docking state
   const [isBottomToolbarCollapsed, setIsBottomToolbarCollapsed] = useState<boolean>(false);
+  const [toolbarDockEdge, setToolbarDockEdge] = useState<DockEdge>('bottom');
+  const [toolbarFreePos, setToolbarFreePos] = useState<{ x: number; y: number } | null>(null);
+  const [isDraggingToolbar, setIsDraggingToolbar] = useState<boolean>(false);
+  const [dragLivePos, setDragLivePos] = useState<{ x: number; y: number } | null>(null);
+  const [dragSnapPreviewEdge, setDragSnapPreviewEdge] = useState<DockEdge | null>(null);
+
+  // Fullscreen auto-hide edge proximity states
+  const [topBarHoveredOrNear, setTopBarHoveredOrNear] = useState<boolean>(false);
+  const [dockBarHoveredOrNear, setDockBarHoveredOrNear] = useState<boolean>(false);
 
   // Smart Widgets
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
@@ -299,6 +311,15 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const boardContainerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const isDrawingRef = useRef<boolean>(false);
+  const topBarRef = useRef<HTMLElement>(null);
+  const floatingToolbarRef = useRef<HTMLDivElement>(null);
+  const isTopBarDirectHoverRef = useRef<boolean>(false);
+  const isDockDirectHoverRef = useRef<boolean>(false);
+  const topHideTimerRef = useRef<number | null>(null);
+  const dockHideTimerRef = useRef<number | null>(null);
+  const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
+  const dragSnapRef = useRef<DockEdge | null>(null);
+  const dragPosRef = useRef<{ x: number; y: number } | null>(null);
 
   // Active Presentation object
   const activePresentation = useMemo(() => {
@@ -450,6 +471,199 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       document.removeEventListener('MSFullscreenChange', handleFsChange);
     };
   }, []);
+
+  // Reset Fullscreen hover states when exiting Fullscreen
+  useEffect(() => {
+    if (!isFullscreen) {
+      setTopBarHoveredOrNear(false);
+      setDockBarHoveredOrNear(false);
+      isTopBarDirectHoverRef.current = false;
+      isDockDirectHoverRef.current = false;
+      if (topHideTimerRef.current) {
+        window.clearTimeout(topHideTimerRef.current);
+        topHideTimerRef.current = null;
+      }
+      if (dockHideTimerRef.current) {
+        window.clearTimeout(dockHideTimerRef.current);
+        dockHideTimerRef.current = null;
+      }
+    }
+  }, [isFullscreen]);
+
+  // Cleanup hover timers on unmount
+  useEffect(() => {
+    return () => {
+      if (topHideTimerRef.current) window.clearTimeout(topHideTimerRef.current);
+      if (dockHideTimerRef.current) window.clearTimeout(dockHideTimerRef.current);
+    };
+  }, []);
+
+  // Dragging logic for the movable 4-edge adaptive drawing toolbar
+  const handleToolbarDragStart = (e: React.PointerEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    const toolbarEl = floatingToolbarRef.current;
+    const rect = toolbarEl?.getBoundingClientRect();
+    const startLeft = rect ? rect.left : Math.max(16, e.clientX - 180);
+    const startTop = rect ? rect.top : Math.max(16, e.clientY - 24);
+
+    dragOffsetRef.current = {
+      dx: e.clientX - startLeft,
+      dy: e.clientY - startTop
+    };
+    const initialPos = { x: startLeft, y: startTop };
+    dragPosRef.current = initialPos;
+    dragSnapRef.current = null;
+    setDragLivePos(initialPos);
+    setDragSnapPreviewEdge(null);
+    setIsDraggingToolbar(true);
+  };
+
+  useEffect(() => {
+    if (!isDraggingToolbar) return;
+
+    const handleMove = (ev: PointerEvent) => {
+      const containerRect = boardContainerRef.current?.getBoundingClientRect() || {
+        left: 0,
+        top: 0,
+        right: window.innerWidth,
+        bottom: window.innerHeight,
+        width: window.innerWidth,
+        height: window.innerHeight
+      };
+
+      const toolbarEl = floatingToolbarRef.current;
+      const tbW = toolbarEl?.offsetWidth || 320;
+      const tbH = toolbarEl?.offsetHeight || 56;
+
+      const nextX = Math.max(
+        containerRect.left + 8,
+        Math.min(containerRect.right - Math.min(tbW, containerRect.width - 16), ev.clientX - dragOffsetRef.current.dx)
+      );
+      const nextY = Math.max(
+        containerRect.top + 8,
+        Math.min(containerRect.bottom - Math.min(tbH, containerRect.height - 16), ev.clientY - dragOffsetRef.current.dy)
+      );
+
+      const livePos = { x: nextX, y: nextY };
+      dragPosRef.current = livePos;
+      setDragLivePos(livePos);
+
+      // Compute proximity to the 4 edges for adaptive docking
+      const dLeft = ev.clientX - containerRect.left;
+      const dRight = containerRect.right - ev.clientX;
+      const dTop = ev.clientY - containerRect.top;
+      const dBottom = containerRect.bottom - ev.clientY;
+
+      const sideThreshold = 135;
+      const vertThreshold = 115;
+
+      const candidates: { edge: DockEdge; score: number }[] = [];
+      if (dLeft <= sideThreshold) candidates.push({ edge: 'left', score: dLeft / sideThreshold });
+      if (dRight <= sideThreshold) candidates.push({ edge: 'right', score: dRight / sideThreshold });
+      if (dTop <= vertThreshold) candidates.push({ edge: 'top', score: dTop / vertThreshold });
+      if (dBottom <= vertThreshold) candidates.push({ edge: 'bottom', score: dBottom / vertThreshold });
+
+      candidates.sort((a, b) => a.score - b.score);
+      const snapEdge = candidates[0]?.edge || null;
+      dragSnapRef.current = snapEdge;
+      setDragSnapPreviewEdge(snapEdge);
+    };
+
+    const handleUp = () => {
+      const snapped = dragSnapRef.current;
+      const lastPos = dragPosRef.current;
+      if (snapped) {
+        setToolbarDockEdge(snapped);
+        setToolbarFreePos(null);
+      } else if (lastPos) {
+        setToolbarFreePos(lastPos);
+      }
+      setIsDraggingToolbar(false);
+      setDragLivePos(null);
+      setDragSnapPreviewEdge(null);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    window.addEventListener('pointercancel', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+      window.removeEventListener('pointercancel', handleUp);
+    };
+  }, [isDraggingToolbar]);
+
+  // Fullscreen edge proximity reveal/auto-hide tracking
+  const handleBoardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!isFullscreen || isDraggingToolbar) return;
+
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = e.clientX - rect.left;
+    const relY = e.clientY - rect.top;
+    const distRight = rect.right - e.clientX;
+    const distBottom = rect.bottom - e.clientY;
+
+    // 1. Top bar proximity
+    const topThreshold = topBarHoveredOrNear ? 115 : 44;
+    if (relY <= topThreshold || isTopBarDirectHoverRef.current) {
+      if (topHideTimerRef.current) {
+        window.clearTimeout(topHideTimerRef.current);
+        topHideTimerRef.current = null;
+      }
+      if (!topBarHoveredOrNear) setTopBarHoveredOrNear(true);
+    } else if (topBarHoveredOrNear && !topHideTimerRef.current) {
+      topHideTimerRef.current = window.setTimeout(() => {
+        topHideTimerRef.current = null;
+        if (!isTopBarDirectHoverRef.current) {
+          setTopBarHoveredOrNear(false);
+        }
+      }, 550);
+    }
+
+    // 2. Movable drawing toolbar proximity based on current dock edge or free position
+    let nearDock = isDockDirectHoverRef.current;
+    if (!nearDock) {
+      if (toolbarFreePos) {
+        const tbRect = floatingToolbarRef.current?.getBoundingClientRect();
+        if (tbRect) {
+          const pad = 64;
+          nearDock =
+            e.clientX >= tbRect.left - pad &&
+            e.clientX <= tbRect.right + pad &&
+            e.clientY >= tbRect.top - pad &&
+            e.clientY <= tbRect.bottom + pad;
+        }
+      } else if (toolbarDockEdge === 'bottom') {
+        const nearBottomCenter =
+          distBottom <= (dockBarHoveredOrNear ? 140 : 68) &&
+          Math.abs(relX - rect.width / 2) <= 320;
+        const nearBottomEdge = distBottom <= 36 && distRight > 360;
+        nearDock = nearBottomCenter || nearBottomEdge;
+      } else if (toolbarDockEdge === 'top') {
+        nearDock = relY <= (dockBarHoveredOrNear ? 135 : 54);
+      } else if (toolbarDockEdge === 'right') {
+        nearDock = distRight <= (dockBarHoveredOrNear ? 130 : 54) && distBottom > 88;
+      } else if (toolbarDockEdge === 'left') {
+        nearDock = relX <= (dockBarHoveredOrNear ? 130 : 54);
+      }
+    }
+
+    if (nearDock) {
+      if (dockHideTimerRef.current) {
+        window.clearTimeout(dockHideTimerRef.current);
+        dockHideTimerRef.current = null;
+      }
+      if (!dockBarHoveredOrNear) setDockBarHoveredOrNear(true);
+    } else if (dockBarHoveredOrNear && !dockHideTimerRef.current) {
+      dockHideTimerRef.current = window.setTimeout(() => {
+        dockHideTimerRef.current = null;
+        if (!isDockDirectHoverRef.current) {
+          setDockBarHoveredOrNear(false);
+        }
+      }, 550);
+    }
+  };
 
   // Keyboard navigation shortcuts (ArrowRight, ArrowLeft, Space)
   useEffect(() => {
@@ -1187,10 +1401,75 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     { color: '#facc15', label: 'أصفر' }
   ];
 
+  // Computed Fullscreen visibility & adaptive toolbar layout
+  const isTopBarVisible =
+    !isFullscreen ||
+    topBarHoveredOrNear ||
+    showQuestionDrawer ||
+    isUploadingPPTX ||
+    editingQuestionModalOpen;
+
+  const isDockToolbarVisible =
+    !isFullscreen ||
+    dockBarHoveredOrNear ||
+    isDraggingToolbar ||
+    Boolean(textPromptPos);
+
+  const activeDockEdge: DockEdge | 'free' = isDraggingToolbar
+    ? 'free'
+    : toolbarFreePos
+    ? 'free'
+    : toolbarDockEdge;
+
+  const isVerticalDock = activeDockEdge === 'left' || activeDockEdge === 'right';
+
+  const getToolbarPositionClasses = () => {
+    if (activeDockEdge === 'free') {
+      return 'fixed z-40 transition-opacity duration-200';
+    }
+    if (activeDockEdge === 'right') {
+      return `fixed right-2.5 sm:right-3 top-1/2 -translate-y-1/2 z-40 transition-all duration-300 ease-out ${
+        isFullscreen && !isDockToolbarVisible
+          ? 'translate-x-[125%] opacity-0 pointer-events-none'
+          : 'translate-x-0 opacity-100 pointer-events-auto'
+      }`;
+    }
+    if (activeDockEdge === 'left') {
+      return `fixed left-2.5 sm:left-3 top-1/2 -translate-y-1/2 z-40 transition-all duration-300 ease-out ${
+        isFullscreen && !isDockToolbarVisible
+          ? '-translate-x-[125%] opacity-0 pointer-events-none'
+          : 'translate-x-0 opacity-100 pointer-events-auto'
+      }`;
+    }
+    if (activeDockEdge === 'top') {
+      const topOffset = isFullscreen
+        ? isTopBarVisible
+          ? 'top-[62px]'
+          : 'top-3'
+        : 'top-16';
+      return `fixed ${topOffset} left-1/2 -translate-x-1/2 z-40 transition-all duration-300 ease-out ${
+        isFullscreen && !isDockToolbarVisible
+          ? '-translate-y-[150%] opacity-0 pointer-events-none'
+          : 'translate-y-0 opacity-100 pointer-events-auto'
+      }`;
+    }
+    // Default: 'bottom'
+    return `fixed ${
+      isFullscreen ? 'bottom-16 sm:bottom-[68px]' : 'bottom-3 sm:bottom-4'
+    } left-1/2 -translate-x-1/2 z-40 transition-all duration-300 ease-out ${
+      isFullscreen && !isDockToolbarVisible
+        ? 'translate-y-[150%] opacity-0 pointer-events-none'
+        : 'translate-y-0 opacity-100 pointer-events-auto'
+    }`;
+  };
+
+  const freeToolbarPos = isDraggingToolbar ? dragLivePos : toolbarFreePos;
+
   return (
     <div
       ref={boardContainerRef}
       dir="rtl"
+      onPointerMove={handleBoardPointerMove}
       className={`fixed inset-0 z-50 bg-slate-950 flex flex-col select-none overflow-hidden font-['IBM_Plex_Sans_Arabic','Tajawal',sans-serif] ${
         isFullscreen ? 'w-screen h-screen' : ''
       }`}
@@ -1205,10 +1484,85 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         className="hidden"
       />
 
+      {/* Subtle Edge Hover Cue when Top Bar is hidden in Fullscreen */}
+      {isFullscreen && !isTopBarVisible && (
+        <div className="fixed top-1.5 left-1/2 -translate-x-1/2 z-40 pointer-events-none flex items-center gap-1.5 px-3 py-0.5 rounded-full bg-slate-900/75 backdrop-blur-sm border border-white/15 text-[10px] font-bold text-slate-300 shadow-lg">
+          <ChevronDown className="w-3 h-3 text-amber-400" />
+          <span>أدوات العرض</span>
+        </div>
+      )}
+
+      {/* Subtle Edge Hover Cue when Movable Drawing Toolbar is hidden in Fullscreen */}
+      {isFullscreen && !isDockToolbarVisible && !toolbarFreePos && (
+        <div
+          className={`fixed z-40 pointer-events-none flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-900/75 backdrop-blur-sm border border-amber-400/35 text-[10px] font-bold text-amber-300 shadow-lg ${
+            toolbarDockEdge === 'bottom'
+              ? 'bottom-1.5 left-1/2 -translate-x-1/2'
+              : toolbarDockEdge === 'top'
+              ? 'top-1.5 right-6'
+              : toolbarDockEdge === 'right'
+              ? 'right-1.5 top-1/2 -translate-y-1/2 flex-col py-2.5 px-1'
+              : 'left-1.5 top-1/2 -translate-y-1/2 flex-col py-2.5 px-1'
+          }`}
+        >
+          {toolbarDockEdge === 'bottom' && (
+            <>
+              <ChevronUp className="w-3 h-3 text-amber-400" />
+              <span>أدوات الرسم</span>
+            </>
+          )}
+          {toolbarDockEdge === 'top' && (
+            <>
+              <ChevronDown className="w-3 h-3 text-amber-400" />
+              <span>أدوات الرسم</span>
+            </>
+          )}
+          {toolbarDockEdge === 'right' && <ChevronLeft className="w-3.5 h-3.5 text-amber-400" />}
+          {toolbarDockEdge === 'left' && <ChevronRight className="w-3.5 h-3.5 text-amber-400" />}
+        </div>
+      )}
+
+      {/* Visual Snap-Zone Edge Guide while Dragging the Movable Toolbar */}
+      {isDraggingToolbar && dragSnapPreviewEdge && (
+        <div
+          className={`fixed z-30 pointer-events-none border-2 border-dashed border-amber-400 bg-amber-400/15 backdrop-blur-[1px] rounded-2xl transition-all duration-150 ${
+            dragSnapPreviewEdge === 'right'
+              ? 'right-2 top-16 bottom-20 w-24'
+              : dragSnapPreviewEdge === 'left'
+              ? 'left-2 top-16 bottom-20 w-24'
+              : dragSnapPreviewEdge === 'top'
+              ? 'top-14 left-8 right-8 h-16'
+              : `${isFullscreen ? 'bottom-16' : 'bottom-3'} left-8 right-8 h-16`
+          }`}
+        />
+      )}
+
       {/* ===================================================================== */}
       {/* 1. TOP CONTROL BAR (أدوات العرض من فوق: التنقل، البوربوينت، المؤقت)   */}
       {/* ===================================================================== */}
-      <header className="bg-slate-900/95 backdrop-blur-md text-white border-b border-slate-800 px-3 sm:px-6 py-2 flex items-center justify-between gap-2.5 flex-wrap z-40 shadow-xl shrink-0">
+      <header
+        ref={topBarRef}
+        onMouseEnter={() => {
+          isTopBarDirectHoverRef.current = true;
+          if (topHideTimerRef.current) {
+            window.clearTimeout(topHideTimerRef.current);
+            topHideTimerRef.current = null;
+          }
+          if (isFullscreen) setTopBarHoveredOrNear(true);
+        }}
+        onMouseLeave={() => {
+          isTopBarDirectHoverRef.current = false;
+        }}
+        className={`bg-slate-900/95 backdrop-blur-md text-white border-b border-slate-800 px-3 sm:px-6 py-2 flex items-center justify-between gap-2.5 flex-wrap z-40 shadow-xl ${
+          isFullscreen
+            ? `fixed top-0 inset-x-0 transition-all duration-300 ease-out ${
+                isTopBarVisible
+                  ? 'translate-y-0 opacity-100 pointer-events-auto'
+                  : '-translate-y-full opacity-0 pointer-events-none'
+              }`
+            : 'relative shrink-0'
+        }`}
+      >
         {/* Right Zone: Exit + Brand + Mode Switcher & Source Selector */}
         <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
           <button
@@ -1604,7 +1958,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       {/* SLIDE / QUESTION QUICK INDEX DRAWER                                   */}
       {/* ===================================================================== */}
       {showQuestionDrawer && (
-        <div className="bg-slate-900/95 border-b border-slate-800 px-6 py-4 z-40 shadow-2xl animate-in fade-in duration-150">
+        <div
+          className={`bg-slate-900/95 backdrop-blur-md border-b border-slate-800 px-6 py-4 z-40 shadow-2xl animate-in fade-in duration-150 ${
+            isFullscreen ? 'fixed top-[56px] inset-x-3 sm:inset-x-6 rounded-2xl border' : ''
+          }`}
+        >
           <div className="flex items-center justify-between mb-3">
             <span className="text-xs font-black text-amber-400 flex items-center gap-1.5">
               {boardMode === 'powerpoint' ? (
@@ -1688,7 +2046,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
       {/* Error notification for PPTX upload */}
       {uploadPPTXError && (
-        <div className="bg-rose-500 text-white text-xs font-bold px-4 py-2 flex items-center justify-between z-40">
+        <div
+          className={`bg-rose-500 text-white text-xs font-bold px-4 py-2 flex items-center justify-between z-40 ${
+            isFullscreen ? 'fixed top-14 inset-x-4 rounded-xl shadow-xl' : ''
+          }`}
+        >
           <span>⚠️ {uploadPPTXError}</span>
           <button type="button" onClick={() => setUploadPPTXError('')} className="font-black text-sm">
             ✕
@@ -1698,7 +2060,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
       {/* Smart Tip Banner when viewing raw PPTX: guide user to PDF for 100% Microsoft PowerPoint pixel parity */}
       {boardMode === 'powerpoint' && !isScratchpadMode && activePresentation?.sourceType === 'pptx' && !dismissPdfTip && (
-        <div className="bg-slate-900/95 border-b border-amber-400/30 text-slate-200 text-[11px] sm:text-xs px-4 py-1.5 flex items-center justify-between gap-2 z-40 shrink-0">
+        <div
+          className={`bg-slate-900/95 border-b border-amber-400/30 text-slate-200 text-[11px] sm:text-xs px-4 py-1.5 flex items-center justify-between gap-2 z-40 shrink-0 ${
+            isFullscreen ? (isTopBarVisible ? 'fixed top-[54px] inset-x-0' : 'hidden') : ''
+          }`}
+        >
           <span className="truncate font-semibold">
             💡 للحصول على تطابق 100% مع برنامج PowerPoint (نفس الخطوط والأشكال والمعادلات تماماً): احفظ العرض كـ PDF من PowerPoint ← ملف ← حفظ باسم PDF ثم ارفعه هنا.
           </span>
@@ -1725,7 +2091,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       {/* ===================================================================== */}
       {/* 2. MAIN OPENBOARD STAGE (SLIDE CANVAS + OVERLAY DRAWING CANVAS)       */}
       {/* ===================================================================== */}
-      <div className="flex-1 min-h-0 relative overflow-hidden flex items-center justify-center p-2 sm:p-4 lg:p-5 bg-slate-950 pb-24">
+      <div
+        className={`flex-1 min-h-0 relative overflow-hidden flex items-center justify-center bg-slate-950 ${
+          isFullscreen ? 'p-1.5 sm:p-3 pb-16' : 'p-2 sm:p-4 lg:p-5 pb-24'
+        }`}
+      >
         {loadingBoard ? (
           <div className="w-full max-w-3xl">
             <AppLoader
@@ -2445,36 +2815,111 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       </div>
 
       {/* ===================================================================== */}
-      {/* 3. FLOATING POP-UP BOTTOM DOCK TOOLBAR (الأدوات الثابتة منبثقة من تحت)*/}
+      {/* 3. MOVABLE 4-EDGE ADAPTIVE DRAWING TOOLBAR                            */}
       {/* ===================================================================== */}
-      <div className="fixed bottom-3 sm:bottom-4 left-1/2 -translate-x-1/2 z-40 transition-all duration-300 pointer-events-auto">
+      <div
+        ref={floatingToolbarRef}
+        onMouseEnter={() => {
+          isDockDirectHoverRef.current = true;
+          if (dockHideTimerRef.current) {
+            window.clearTimeout(dockHideTimerRef.current);
+            dockHideTimerRef.current = null;
+          }
+          if (isFullscreen) setDockBarHoveredOrNear(true);
+        }}
+        onMouseLeave={() => {
+          isDockDirectHoverRef.current = false;
+        }}
+        style={
+          freeToolbarPos
+            ? {
+                left: freeToolbarPos.x,
+                top: freeToolbarPos.y,
+                opacity: isFullscreen && !isDockToolbarVisible ? 0 : 1,
+                pointerEvents: isFullscreen && !isDockToolbarVisible ? 'none' : 'auto'
+              }
+            : undefined
+        }
+        className={getToolbarPositionClasses()}
+      >
         {isBottomToolbarCollapsed ? (
           /* Minimized floating pill */
-          <button
-            type="button"
-            onClick={() => setIsBottomToolbarCollapsed(false)}
-            className="bg-slate-900/95 backdrop-blur-md text-amber-400 border-2 border-amber-400/80 px-4 py-2 rounded-2xl shadow-2xl flex items-center gap-2 text-xs font-black hover:bg-slate-800 cursor-pointer transition animate-bounce"
-            title="إظهار شريط أدوات الرسم والشرح الثابتة"
-          >
-            <PenTool className="w-4 h-4 text-amber-400" />
-            <span>إظهار أدوات السبورة والشرح</span>
-            <ChevronUp className="w-4 h-4" />
-          </button>
-        ) : (
-          /* Full Popped-up Floating Toolbar */
-          <div className="bg-slate-900/95 backdrop-blur-md border-2 border-slate-700/80 rounded-2xl sm:rounded-3xl shadow-2xl p-1.5 sm:p-2 flex items-center gap-1.5 sm:gap-2 max-w-[98vw] flex-wrap justify-center">
-            {/* Collapse toggle button */}
+          <div className="flex items-center gap-1 bg-slate-900/95 backdrop-blur-md text-amber-400 border-2 border-amber-400/80 px-2.5 py-1.5 rounded-2xl shadow-2xl">
             <button
               type="button"
-              onClick={() => setIsBottomToolbarCollapsed(true)}
-              className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 cursor-pointer transition"
-              title="طي شريط الأدوات مؤقتاً"
+              onPointerDown={handleToolbarDragStart}
+              onDoubleClick={() => {
+                setToolbarDockEdge('bottom');
+                setToolbarFreePos(null);
+              }}
+              className="p-1 text-slate-400 hover:text-amber-300 cursor-grab active:cursor-grabbing touch-none"
+              title="اسحب لتحريك الشريط إلى أي جانب (نقر مزدوج للإرجاع للأسفل)"
             >
-              <ChevronDown className="w-4 h-4" />
+              <GripVertical className="w-4 h-4" />
             </button>
+            <button
+              type="button"
+              onClick={() => setIsBottomToolbarCollapsed(false)}
+              className="flex items-center gap-1.5 px-1.5 py-0.5 text-xs font-black hover:text-amber-300 cursor-pointer transition"
+              title="إظهار شريط أدوات الرسم والشرح الثابتة"
+            >
+              <PenTool className="w-4 h-4 text-amber-400" />
+              {!isVerticalDock && <span>إظهار أدوات السبورة</span>}
+              <ChevronUp className="w-4 h-4" />
+            </button>
+          </div>
+        ) : (
+          /* Full Popped-up Movable Toolbar (Horizontal Top/Bottom/Free OR Vertical Left/Right) */
+          <div
+            className={`bg-slate-900/95 backdrop-blur-md border-2 border-slate-700/80 rounded-2xl sm:rounded-3xl shadow-2xl p-1.5 sm:p-2 flex items-center gap-1.5 sm:gap-2 ${
+              isVerticalDock
+                ? 'flex-col max-h-[82vh] overflow-y-auto'
+                : 'flex-row flex-wrap justify-center max-w-[96vw]'
+            }`}
+          >
+            {/* Drag Handle + Collapse Toggle */}
+            <div className={`flex items-center gap-1 ${isVerticalDock ? 'w-full justify-between px-0.5' : ''}`}>
+              <button
+                type="button"
+                onPointerDown={handleToolbarDragStart}
+                onDoubleClick={() => {
+                  setToolbarDockEdge('bottom');
+                  setToolbarFreePos(null);
+                }}
+                className="p-1.5 text-slate-400 hover:text-amber-400 rounded-xl hover:bg-slate-800 cursor-grab active:cursor-grabbing touch-none transition"
+                title="اسحب لتحريك الشريط والتكيف مع الجوانب (نقر مزدوج للإرجاع للأسفل)"
+              >
+                {isVerticalDock ? (
+                  <GripHorizontal className="w-4 h-4" />
+                ) : (
+                  <GripVertical className="w-4 h-4" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsBottomToolbarCollapsed(true)}
+                className="p-1.5 text-slate-400 hover:text-white rounded-xl hover:bg-slate-800 cursor-pointer transition"
+                title="طي شريط الأدوات مؤقتاً"
+              >
+                {activeDockEdge === 'right' ? (
+                  <ChevronRight className="w-4 h-4" />
+                ) : activeDockEdge === 'left' ? (
+                  <ChevronLeft className="w-4 h-4" />
+                ) : activeDockEdge === 'top' ? (
+                  <ChevronUp className="w-4 h-4" />
+                ) : (
+                  <ChevronDown className="w-4 h-4" />
+                )}
+              </button>
+            </div>
 
             {/* 1. Primary Drawing Tools */}
-            <div className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-2xl border border-slate-700">
+            <div
+              className={`bg-slate-800/90 p-1 rounded-2xl border border-slate-700 ${
+                isVerticalDock ? 'grid grid-cols-2 gap-1' : 'flex items-center gap-1'
+              }`}
+            >
               {[
                 { id: 'pointer', label: 'مؤشر وتفاعل', icon: MousePointer },
                 { id: 'pen', label: 'قلم شرح', icon: PenTool },
@@ -2494,7 +2939,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                     key={item.id}
                     type="button"
                     onClick={() => setActiveTool(item.id as ToolType)}
-                    className={`px-2 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    className={`px-2 py-1.5 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       isActive
                         ? 'bg-amber-400 text-slate-950 font-black shadow-sm'
                         : 'text-slate-300 hover:bg-slate-700 hover:text-white'
@@ -2502,15 +2947,23 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                     title={item.label}
                   >
                     <Icon className="w-4 h-4" />
-                    <span className="hidden xl:inline">{item.label}</span>
+                    {!isVerticalDock && <span className="hidden xl:inline">{item.label}</span>}
                   </button>
                 );
               })}
             </div>
 
             {/* 2. Color Swatches & Stroke Sizes */}
-            <div className="flex items-center gap-2.5 bg-slate-800/90 px-2.5 py-1 rounded-2xl border border-slate-700">
-              <div className="flex items-center gap-1">
+            <div
+              className={`bg-slate-800/90 rounded-2xl border border-slate-700 flex items-center ${
+                isVerticalDock ? 'flex-col gap-2 p-1.5 w-full' : 'flex-row gap-2.5 px-2.5 py-1'
+              }`}
+            >
+              <div
+                className={
+                  isVerticalDock ? 'grid grid-cols-2 gap-1.5 place-items-center' : 'flex items-center gap-1'
+                }
+              >
                 {colorPalette.map(c => (
                   <button
                     key={c.color}
@@ -2539,9 +2992,13 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 />
               </div>
 
-              <div className="h-4 w-px bg-slate-700" />
+              <div className={isVerticalDock ? 'w-full h-px bg-slate-700' : 'h-4 w-px bg-slate-700'} />
 
-              <div className="flex items-center gap-1">
+              <div
+                className={
+                  isVerticalDock ? 'grid grid-cols-2 gap-1 place-items-center' : 'flex items-center gap-1'
+                }
+              >
                 {[2, 4, 8, 14].map(sz => (
                   <button
                     key={sz}
@@ -2566,7 +3023,11 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
             </div>
 
             {/* 3. Undo, Redo, Clear, Widgets & Zoom */}
-            <div className="flex items-center gap-1 bg-slate-800/90 p-1 rounded-2xl border border-slate-700">
+            <div
+              className={`bg-slate-800/90 p-1 rounded-2xl border border-slate-700 ${
+                isVerticalDock ? 'grid grid-cols-2 gap-1 place-items-center w-full' : 'flex items-center gap-1'
+              }`}
+            >
               <button
                 type="button"
                 onClick={handleUndo}
@@ -2589,14 +3050,14 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 type="button"
                 onClick={handleClearSlide}
                 disabled={currentElements.length === 0}
-                className="px-2 py-1.5 rounded-xl text-rose-400 hover:bg-rose-500/20 disabled:opacity-30 text-xs font-bold flex items-center gap-1 cursor-pointer"
+                className="px-2 py-1.5 rounded-xl text-rose-400 hover:bg-rose-500/20 disabled:opacity-30 text-xs font-bold flex items-center justify-center gap-1 cursor-pointer"
                 title="مسح جميع الرسومات على هذه الشريحة"
               >
                 <Trash2 className="w-4 h-4" />
-                <span className="hidden sm:inline">مسح</span>
+                {!isVerticalDock && <span className="hidden sm:inline">مسح</span>}
               </button>
 
-              <div className="h-4 w-px bg-slate-700 mx-0.5" />
+              {!isVerticalDock && <div className="h-4 w-px bg-slate-700 mx-0.5" />}
 
               {/* Smart Widgets */}
               <button
@@ -2630,10 +3091,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 <Sun className="w-4 h-4" />
               </button>
 
-              <div className="h-4 w-px bg-slate-700 mx-0.5 hidden md:block" />
+              {!isVerticalDock && <div className="h-4 w-px bg-slate-700 mx-0.5 hidden md:block" />}
 
               {/* Zoom Controls */}
-              <div className="hidden md:flex items-center gap-0.5">
+              <div
+                className={
+                  isVerticalDock
+                    ? 'col-span-2 flex items-center justify-center gap-0.5 pt-1 border-t border-slate-700 w-full'
+                    : 'hidden md:flex items-center gap-0.5'
+                }
+              >
                 <button
                   type="button"
                   onClick={() => setZoomLevel(z => Math.max(75, z - 10))}
@@ -2663,6 +3130,172 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
           </div>
         )}
       </div>
+
+      {/* ===================================================================== */}
+      {/* 4. FULLSCREEN FIXED BOTTOM-RIGHT ACTION BAR (تحت يمين ثابت دائماً)   */}
+      {/* ===================================================================== */}
+      {isFullscreen && (
+        <div className="fixed bottom-3 right-3 z-40 pointer-events-auto max-w-[calc(100vw-24px)]">
+          {boardMode === 'quiz' && boardQuestions.length > 0 && selectedSourceId !== '__BLANK_BOARD__' ? (
+            <div className="bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-2xl shadow-2xl px-2 py-1.5 flex items-center gap-1 sm:gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsScratchpadMode(false);
+                  setCurrentIndex(prev => Math.max(0, prev - 1));
+                }}
+                disabled={currentIndex === 0}
+                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-white rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition"
+                title="السؤال السابق"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+                <span>السابق</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowQuestionDrawer(prev => !prev)}
+                className="px-2.5 py-1.5 bg-amber-400/15 border border-amber-400/40 hover:bg-amber-400/25 text-amber-300 rounded-xl text-xs font-black cursor-pointer tabular-nums flex items-center gap-1"
+                title="فهرس الأسئلة"
+              >
+                <span>
+                  {currentIndex + 1} / {boardQuestions.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsScratchpadMode(false);
+                  setCurrentIndex(prev => Math.min(boardQuestions.length - 1, prev + 1));
+                }}
+                disabled={currentIndex === boardQuestions.length - 1}
+                className="px-2.5 py-1.5 bg-amber-400 hover:bg-amber-300 disabled:opacity-35 text-slate-950 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition shadow-xs"
+                title="السؤال التالي"
+              >
+                <span>التالي</span>
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+
+              {currentQuestion && (
+                <>
+                  <div className="w-px h-5 bg-slate-700 mx-0.5 hidden sm:block" />
+
+                  <button
+                    type="button"
+                    onClick={() => toggleRevealAnswer(currentQuestion.id)}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition border ${
+                      revealedAnswers[currentQuestion.id]
+                        ? 'bg-emerald-500 text-white border-emerald-400 shadow-sm'
+                        : 'bg-slate-800 hover:bg-slate-700 text-emerald-400 border-slate-700'
+                    }`}
+                    title="إظهار أو إخفاء الإجابة الصحيحة"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>{revealedAnswers[currentQuestion.id] ? 'إخفاء الإجابة' : 'إظهار الإجابة'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => toggleCurtain(currentQuestion.id)}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition border ${
+                      curtainHidden[currentQuestion.id]
+                        ? 'bg-amber-500 text-slate-950 border-amber-400 font-black'
+                        : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                    }`}
+                    title="إخفاء أو كشف الخيارات"
+                  >
+                    {curtainHidden[currentQuestion.id] ? (
+                      <>
+                        <Eye className="w-3.5 h-3.5" />
+                        <span>كشف الخيارات</span>
+                      </>
+                    ) : (
+                      <>
+                        <EyeOff className="w-3.5 h-3.5" />
+                        <span>إخفاء الخيارات</span>
+                      </>
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsScratchpadMode(prev => !prev)}
+                    className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition border ${
+                      isScratchpadMode
+                        ? 'bg-sky-500 text-white border-sky-400 font-black'
+                        : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-slate-700'
+                    }`}
+                    title="فتح أو إغلاق مسودة الحل"
+                  >
+                    <FileText className="w-3.5 h-3.5" />
+                    <span>{isScratchpadMode ? 'السؤال' : 'المسودة'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={openEditCurrentQuestionModal}
+                    className="px-2.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition border bg-slate-800 hover:bg-amber-400 hover:text-slate-950 text-amber-300 border-slate-700 hover:border-amber-300"
+                    title="تعديل السؤال وحفظه سحابياً"
+                  >
+                    <Edit3 className="w-3.5 h-3.5" />
+                    <span>تعديل السؤال</span>
+                  </button>
+                </>
+              )}
+            </div>
+          ) : boardMode === 'powerpoint' && activePresentation ? (
+            <div className="bg-slate-900/95 backdrop-blur-md border border-slate-700/90 rounded-2xl shadow-2xl px-2 py-1.5 flex items-center gap-1.5 flex-wrap">
+              <button
+                type="button"
+                onClick={() => {
+                  setIsScratchpadMode(false);
+                  setPptxSlideIndex(prev => Math.max(0, prev - 1));
+                }}
+                disabled={pptxSlideIndex === 0}
+                className="px-2.5 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-35 text-white rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition"
+              >
+                <ChevronRight className="w-3.5 h-3.5" />
+                <span>السابق</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowQuestionDrawer(prev => !prev)}
+                className="px-2.5 py-1.5 bg-amber-400/15 border border-amber-400/40 hover:bg-amber-400/25 text-amber-300 rounded-xl text-xs font-black cursor-pointer tabular-nums"
+              >
+                شريحة {pptxSlideIndex + 1} / {activePresentation.slideCount}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setIsScratchpadMode(false);
+                  setPptxSlideIndex(prev => Math.min(activePresentation.slides.length - 1, prev + 1));
+                }}
+                disabled={pptxSlideIndex >= activePresentation.slides.length - 1}
+                className="px-2.5 py-1.5 bg-amber-400 hover:bg-amber-300 disabled:opacity-35 text-slate-950 rounded-xl text-xs font-black flex items-center gap-1 cursor-pointer transition"
+              >
+                <span>التالي</span>
+                <ChevronLeft className="w-3.5 h-3.5" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setIsScratchpadMode(prev => !prev)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 cursor-pointer transition border ${
+                  isScratchpadMode
+                    ? 'bg-sky-500 text-white border-sky-400 font-black'
+                    : 'bg-slate-800 hover:bg-slate-700 text-sky-300 border-slate-700'
+                }`}
+              >
+                <FileText className="w-3.5 h-3.5" />
+                <span>{isScratchpadMode ? 'الشريحة' : 'المسودة'}</span>
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* ===================================================================== */}
       {/* IN-BOARD CLOUD TOAST NOTIFICATION (VISIBLE EVEN IN FULLSCREEN)        */}
