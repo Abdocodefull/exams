@@ -71,7 +71,8 @@ import {
   Plus,
   Loader2,
   GripVertical,
-  GripHorizontal
+  GripHorizontal,
+  PictureInPicture2
 } from 'lucide-react';
 
 interface OpenBoardStudioProps {
@@ -280,15 +281,20 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const [topBarHoveredOrNear, setTopBarHoveredOrNear] = useState<boolean>(false);
   const [dockBarHoveredOrNear, setDockBarHoveredOrNear] = useState<boolean>(false);
 
-  // Smart Widgets
+  // Smart Widgets (Movable Windows)
   const [showCalculator, setShowCalculator] = useState<boolean>(false);
   const [calcExpression, setCalcExpression] = useState<string>('');
+  const [calcPos, setCalcPos] = useState<{ x: number; y: number }>({ x: 48, y: 72 });
   const [showRuler, setShowRuler] = useState<boolean>(false);
   const [rulerPos, setRulerPos] = useState<{ x: number; y: number; angle: number }>({
     x: 220,
     y: 260,
     angle: 0
   });
+  const [showFloatingTimer, setShowFloatingTimer] = useState<boolean>(false);
+  const [floatingTimerPos, setFloatingTimerPos] = useState<{ x: number; y: number }>({ x: 36, y: 72 });
+  const [editModalOffset, setEditModalOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [focusedWidget, setFocusedWidget] = useState<'calc' | 'ruler' | 'timer' | 'text'>('calc');
   const [spotlightActive, setSpotlightActive] = useState<boolean>(false);
   const [mousePos, setMousePos] = useState<Point>({ x: 500, y: 350 });
   const [showQuestionDrawer, setShowQuestionDrawer] = useState<boolean>(false);
@@ -309,6 +315,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
   // Refs
   const boardContainerRef = useRef<HTMLDivElement>(null);
+  const stageSurfaceRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const isDrawingRef = useRef<boolean>(false);
   const topBarRef = useRef<HTMLElement>(null);
@@ -320,6 +327,14 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const dragOffsetRef = useRef<{ dx: number; dy: number }>({ dx: 0, dy: 0 });
   const dragSnapRef = useRef<DockEdge | null>(null);
   const dragPosRef = useRef<{ x: number; y: number } | null>(null);
+  const activeWindowDragRef = useRef<{
+    target: 'calc' | 'ruler' | 'text' | 'timer' | 'editModal';
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    scale: number;
+  } | null>(null);
 
   // Active Presentation object
   const activePresentation = useMemo(() => {
@@ -594,6 +609,102 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     };
   }, [isDraggingToolbar]);
 
+  // Unified Window Dragging for Floating Widgets (Calculator, Ruler, Text Box, Floating Timer, Edit Modal)
+  const startWidgetDrag = (
+    target: 'calc' | 'ruler' | 'text' | 'timer' | 'editModal',
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+
+    if (target !== 'editModal') {
+      setFocusedWidget(target);
+    }
+
+    const scale = target === 'timer' || target === 'editModal' ? 1 : Math.max(0.5, zoomLevel / 100);
+    const origin =
+      target === 'calc'
+        ? calcPos
+        : target === 'ruler'
+        ? { x: rulerPos.x, y: rulerPos.y }
+        : target === 'timer'
+        ? floatingTimerPos
+        : target === 'editModal'
+        ? editModalOffset
+        : textPromptPos || { x: 80, y: 80 };
+
+    activeWindowDragRef.current = {
+      target,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX: origin.x,
+      originY: origin.y,
+      scale
+    };
+
+    const handleWindowMove = (ev: PointerEvent) => {
+      const drag = activeWindowDragRef.current;
+      if (!drag) return;
+
+      const dx = (ev.clientX - drag.startClientX) / drag.scale;
+      const dy = (ev.clientY - drag.startClientY) / drag.scale;
+
+      if (drag.target === 'editModal') {
+        const maxX = Math.max(120, window.innerWidth * 0.35);
+        const maxY = Math.max(80, window.innerHeight * 0.3);
+        setEditModalOffset({
+          x: Math.max(-maxX, Math.min(maxX, drag.originX + dx)),
+          y: Math.max(-maxY, Math.min(maxY, drag.originY + dy))
+        });
+        return;
+      }
+
+      if (drag.target === 'timer') {
+        const bRect = boardContainerRef.current?.getBoundingClientRect();
+        const maxW = (bRect?.width || window.innerWidth) - 210;
+        const maxH = (bRect?.height || window.innerHeight) - 70;
+        setFloatingTimerPos({
+          x: Math.max(8, Math.min(maxW, drag.originX + dx)),
+          y: Math.max(8, Math.min(maxH, drag.originY + dy))
+        });
+        return;
+      }
+
+      const stageEl = stageSurfaceRef.current;
+      const stageW = stageEl?.clientWidth || 1000;
+      const stageH = stageEl?.clientHeight || 620;
+
+      if (drag.target === 'calc') {
+        setCalcPos({
+          x: Math.max(8, Math.min(Math.max(8, stageW - 268), drag.originX + dx)),
+          y: Math.max(8, Math.min(Math.max(8, stageH - 220), drag.originY + dy))
+        });
+      } else if (drag.target === 'ruler') {
+        setRulerPos(prev => ({
+          ...prev,
+          x: Math.max(-160, Math.min(Math.max(40, stageW - 120), drag.originX + dx)),
+          y: Math.max(-20, Math.min(Math.max(40, stageH - 56), drag.originY + dy))
+        }));
+      } else if (drag.target === 'text') {
+        setTextPromptPos({
+          x: Math.max(8, Math.min(Math.max(8, stageW - 290), drag.originX + dx)),
+          y: Math.max(8, Math.min(Math.max(8, stageH - 64), drag.originY + dy))
+        });
+      }
+    };
+
+    const handleWindowUp = () => {
+      activeWindowDragRef.current = null;
+      window.removeEventListener('pointermove', handleWindowMove);
+      window.removeEventListener('pointerup', handleWindowUp);
+      window.removeEventListener('pointercancel', handleWindowUp);
+    };
+
+    window.addEventListener('pointermove', handleWindowMove);
+    window.addEventListener('pointerup', handleWindowUp);
+    window.addEventListener('pointercancel', handleWindowUp);
+  };
+
   // Fullscreen edge proximity reveal/auto-hide tracking
   const handleBoardPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!isFullscreen || isDraggingToolbar) return;
@@ -843,6 +954,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     setEditCorrectIdx(matchedCorrectIdx >= 0 ? matchedCorrectIdx : 0);
     setEditExplanation(currentQuestion.explanation || '');
     setEditQuestionError('');
+    setEditModalOffset({ x: 0, y: 0 });
     setEditingQuestionModalOpen(true);
   };
 
@@ -1881,6 +1993,18 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
             >
               <RotateCcw className="w-3 h-3" />
             </button>
+            <button
+              type="button"
+              onClick={() => setShowFloatingTimer(prev => !prev)}
+              className={`p-1 rounded-lg cursor-pointer transition ${
+                showFloatingTimer
+                  ? 'bg-amber-400 text-slate-950'
+                  : 'hover:bg-slate-700 text-slate-400 hover:text-amber-300'
+              }`}
+              title={showFloatingTimer ? 'إخفاء نافذة المؤقت العائمة' : 'إخراج المؤقت كنافذة متحركة'}
+            >
+              <PictureInPicture2 className="w-3 h-3" />
+            </button>
           </div>
 
           {/* Board Background Switcher */}
@@ -2105,6 +2229,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
           </div>
         ) : (
           <div
+            ref={stageSurfaceRef}
             style={{
               ...(boardMode === 'powerpoint' && !isScratchpadMode
                 ? { backgroundColor: 'transparent' }
@@ -2352,141 +2477,145 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
                   {/* LEFT COLUMN: Question Content & Options */}
                   <div
-                    style={{ gap: `${Math.round(adaptiveLayout.gridGapPx * 0.85)}px` }}
                     className={`${
                       passageSplitRatio === '55-45'
                         ? 'lg:col-span-5'
                         : passageSplitRatio === '45-55'
                         ? 'lg:col-span-7'
                         : 'lg:col-span-6'
-                    } flex flex-col justify-between min-h-0 overflow-y-auto`}
+                    } flex flex-col min-h-0 overflow-y-auto`}
                   >
-                    <div className="space-y-2">
-                      <span
-                        style={{ fontSize: `${Math.max(11, adaptiveLayout.kickerFontPx - 2)}px` }}
-                        className="font-bold text-[#f59e0b] block tracking-wide"
-                      >
-                        {getCategoryKicker(currentQuestion.question_type)}
-                      </span>
-                      <h2
-                        style={{ fontSize: `${adaptiveLayout.splitQuestionPx}px` }}
-                        className={`font-bold leading-relaxed transition-[font-size] duration-150 ${
-                          isDarkBg ? 'text-white' : 'text-[#3f3f3f]'
-                        }`}
-                      >
-                        {currentQuestion.content}
-                      </h2>
-                    </div>
-
-                    {/* Options list */}
-                    {curtainHidden[currentQuestion.id] ? (
-                      <div
-                        onClick={() => toggleCurtain(currentQuestion.id)}
-                        className="p-6 rounded-3xl border-2 border-dashed border-amber-400 bg-amber-50/80 text-center cursor-pointer hover:bg-amber-100/80 transition space-y-2"
-                      >
-                        <Eye className="w-7 h-7 text-amber-600 mx-auto" />
-                        <p className="text-sm font-bold text-amber-900">الخيارات مخفية حالياً للتفكير</p>
-                        <span className="text-xs text-amber-700 font-semibold">انقر لكشف الخيارات</span>
+                    <div
+                      style={{ gap: `${Math.max(12, Math.round(adaptiveLayout.sectionGapPx * 0.65))}px` }}
+                      className="my-auto flex flex-col py-1 sm:py-2"
+                    >
+                      <div className="space-y-1.5">
+                        <span
+                          style={{ fontSize: `${Math.max(11, adaptiveLayout.kickerFontPx - 2)}px` }}
+                          className="font-bold text-[#f59e0b] block tracking-wide"
+                        >
+                          {getCategoryKicker(currentQuestion.question_type)}
+                        </span>
+                        <h2
+                          style={{ fontSize: `${adaptiveLayout.splitQuestionPx}px` }}
+                          className={`font-bold leading-relaxed transition-[font-size] duration-150 ${
+                            isDarkBg ? 'text-white' : 'text-[#3f3f3f]'
+                          }`}
+                        >
+                          {currentQuestion.content}
+                        </h2>
                       </div>
-                    ) : (
-                      <div
-                        style={{ gap: `${Math.max(8, Math.round(adaptiveLayout.gridGapPx * 0.75))}px` }}
-                        className={`grid ${
-                          optionsGridMode === 'grid2x2' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
-                        }`}
-                      >
-                        {currentQuestion.options.map((rawOption, optIdx) => {
-                          const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
-                          const letter = optionLetters[optIdx] || `${optIdx + 1}`;
-                          const cleanText = cleanOptionText(rawOption);
-                          const isEliminated = (eliminatedOptions[currentQuestion.id] || []).includes(optIdx);
-                          const isSelected = selectedOptions[currentQuestion.id] === rawOption;
-                          const isRevealed = Boolean(revealedAnswers[currentQuestion.id]);
-                          const isCorrect = isAnswerCorrect(rawOption, currentQuestion.correct_answer, currentQuestion.options);
 
-                          let cardClasses = isDarkBg
-                            ? 'bg-slate-800/90 border-slate-700 text-slate-100 hover:border-amber-400'
-                            : 'bg-[#f2f2f2] border-[#dcdcdc] text-[#4b4b4b] hover:border-amber-400 shadow-2xs';
-                          let badgeClasses = isDarkBg ? 'bg-slate-700 text-slate-200' : 'bg-[#cccccc] text-[#555555]';
-
-                          if (isRevealed && isCorrect) {
-                            cardClasses = 'bg-emerald-50 border-emerald-500 text-emerald-950 ring-4 ring-emerald-500/20 shadow-md';
-                            badgeClasses = 'bg-emerald-600 text-white';
-                          } else if (isSelected) {
-                            cardClasses = 'bg-amber-50 border-amber-500 text-slate-950 ring-2 ring-amber-400/30 shadow-md';
-                            badgeClasses = 'bg-amber-500 text-white';
-                          }
-
-                          return (
-                            <div
-                              key={optIdx}
-                              onClick={() =>
-                                setSelectedOptions(prev => ({
-                                  ...prev,
-                                  [currentQuestion.id]: rawOption
-                                }))
-                              }
-                              style={{
-                                paddingTop: `${adaptiveLayout.splitOptionPadY}px`,
-                                paddingBottom: `${adaptiveLayout.splitOptionPadY}px`,
-                                paddingInline: `${Math.max(10, Math.round(adaptiveLayout.optionPadX * 0.78))}px`
-                              }}
-                              className={`group relative rounded-2xl border-2 flex items-center justify-between gap-2.5 transition cursor-pointer ${cardClasses} ${
-                                isEliminated ? 'opacity-30 line-through grayscale' : ''
-                              }`}
-                            >
-                              <div className="flex items-center gap-2.5 flex-1 min-w-0">
-                                <span
-                                  style={{
-                                    width: `${adaptiveLayout.splitBadgePx}px`,
-                                    height: `${adaptiveLayout.splitBadgePx}px`,
-                                    fontSize: `${Math.max(12, Math.round(adaptiveLayout.splitOptionPx * 0.9))}px`
-                                  }}
-                                  className={`rounded-xl flex items-center justify-center font-bold shrink-0 ${badgeClasses}`}
-                                >
-                                  {letter}
-                                </span>
-                                <span
-                                  style={{ fontSize: `${adaptiveLayout.splitOptionPx}px` }}
-                                  className="font-semibold leading-snug break-words"
-                                >
-                                  {cleanText}
-                                </span>
-                              </div>
-
-                              <button
-                                type="button"
-                                onClick={e => toggleEliminateOption(currentQuestion.id, optIdx, e)}
-                                className={`opacity-0 group-hover:opacity-100 p-1.5 rounded-xl text-xs transition cursor-pointer ${
-                                  isEliminated ? 'opacity-100 bg-rose-100 text-rose-700' : 'bg-black/5 hover:bg-rose-100 text-slate-500 hover:text-rose-700'
-                                }`}
-                                title={isEliminated ? 'إلغاء استبعاد الخيار' : 'استبعاد الخيار ✕'}
-                              >
-                                <Ban className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    {/* Revealed Answer explanation */}
-                    {revealedAnswers[currentQuestion.id] && (
-                      <div
-                        style={{ fontSize: `${Math.max(12, adaptiveLayout.splitOptionPx - 2)}px` }}
-                        className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1 shadow-sm animate-in fade-in"
-                      >
-                        <div className="flex items-center gap-2 font-bold text-emerald-800">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                          <span>الإجابة النموذجية الصحيحة: {cleanOptionText(currentQuestion.correct_answer)}</span>
+                      {/* Options list */}
+                      {curtainHidden[currentQuestion.id] ? (
+                        <div
+                          onClick={() => toggleCurtain(currentQuestion.id)}
+                          className="p-6 rounded-3xl border-2 border-dashed border-amber-400 bg-amber-50/80 text-center cursor-pointer hover:bg-amber-100/80 transition space-y-2"
+                        >
+                          <Eye className="w-7 h-7 text-amber-600 mx-auto" />
+                          <p className="text-sm font-bold text-amber-900">الخيارات مخفية حالياً للتفكير</p>
+                          <span className="text-xs text-amber-700 font-semibold">انقر لكشف الخيارات</span>
                         </div>
-                        {currentQuestion.explanation && (
-                          <p className="font-medium text-slate-700 leading-relaxed pr-6">
-                            💡 الشرح: {currentQuestion.explanation}
-                          </p>
-                        )}
-                      </div>
-                    )}
+                      ) : (
+                        <div
+                          style={{ gap: `${Math.max(8, Math.round(adaptiveLayout.gridGapPx * 0.72))}px` }}
+                          className={`grid ${
+                            optionsGridMode === 'grid2x2' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'
+                          }`}
+                        >
+                          {currentQuestion.options.map((rawOption, optIdx) => {
+                            const optionLetters = ['أ', 'ب', 'ج', 'د', 'هـ'];
+                            const letter = optionLetters[optIdx] || `${optIdx + 1}`;
+                            const cleanText = cleanOptionText(rawOption);
+                            const isEliminated = (eliminatedOptions[currentQuestion.id] || []).includes(optIdx);
+                            const isSelected = selectedOptions[currentQuestion.id] === rawOption;
+                            const isRevealed = Boolean(revealedAnswers[currentQuestion.id]);
+                            const isCorrect = isAnswerCorrect(rawOption, currentQuestion.correct_answer, currentQuestion.options);
+
+                            let cardClasses = isDarkBg
+                              ? 'bg-slate-800/90 border-slate-700 text-slate-100 hover:border-amber-400'
+                              : 'bg-[#f2f2f2] border-[#dcdcdc] text-[#4b4b4b] hover:border-amber-400 shadow-2xs';
+                            let badgeClasses = isDarkBg ? 'bg-slate-700 text-slate-200' : 'bg-[#cccccc] text-[#555555]';
+
+                            if (isRevealed && isCorrect) {
+                              cardClasses = 'bg-emerald-50 border-emerald-500 text-emerald-950 ring-4 ring-emerald-500/20 shadow-md';
+                              badgeClasses = 'bg-emerald-600 text-white';
+                            } else if (isSelected) {
+                              cardClasses = 'bg-amber-50 border-amber-500 text-slate-950 ring-2 ring-amber-400/30 shadow-md';
+                              badgeClasses = 'bg-amber-500 text-white';
+                            }
+
+                            return (
+                              <div
+                                key={optIdx}
+                                onClick={() =>
+                                  setSelectedOptions(prev => ({
+                                    ...prev,
+                                    [currentQuestion.id]: rawOption
+                                  }))
+                                }
+                                style={{
+                                  paddingTop: `${adaptiveLayout.splitOptionPadY}px`,
+                                  paddingBottom: `${adaptiveLayout.splitOptionPadY}px`,
+                                  paddingInline: `${Math.max(10, Math.round(adaptiveLayout.optionPadX * 0.78))}px`
+                                }}
+                                className={`group relative rounded-2xl border-2 flex items-center justify-between gap-2.5 transition cursor-pointer ${cardClasses} ${
+                                  isEliminated ? 'opacity-30 line-through grayscale' : ''
+                                }`}
+                              >
+                                <div className="flex items-center gap-2.5 flex-1 min-w-0">
+                                  <span
+                                    style={{
+                                      width: `${adaptiveLayout.splitBadgePx}px`,
+                                      height: `${adaptiveLayout.splitBadgePx}px`,
+                                      fontSize: `${Math.max(12, Math.round(adaptiveLayout.splitOptionPx * 0.9))}px`
+                                    }}
+                                    className={`rounded-xl flex items-center justify-center font-bold shrink-0 ${badgeClasses}`}
+                                  >
+                                    {letter}
+                                  </span>
+                                  <span
+                                    style={{ fontSize: `${adaptiveLayout.splitOptionPx}px` }}
+                                    className="font-semibold leading-snug break-words"
+                                  >
+                                    {cleanText}
+                                  </span>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  onClick={e => toggleEliminateOption(currentQuestion.id, optIdx, e)}
+                                  className={`opacity-0 group-hover:opacity-100 p-1.5 rounded-xl text-xs transition cursor-pointer ${
+                                    isEliminated ? 'opacity-100 bg-rose-100 text-rose-700' : 'bg-black/5 hover:bg-rose-100 text-slate-500 hover:text-rose-700'
+                                  }`}
+                                  title={isEliminated ? 'إلغاء استبعاد الخيار' : 'استبعاد الخيار ✕'}
+                                >
+                                  <Ban className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* Revealed Answer explanation */}
+                      {revealedAnswers[currentQuestion.id] && (
+                        <div
+                          style={{ fontSize: `${Math.max(12, adaptiveLayout.splitOptionPx - 2)}px` }}
+                          className="p-3.5 rounded-2xl bg-emerald-50 border-2 border-emerald-400 text-emerald-950 space-y-1 shadow-sm animate-in fade-in"
+                        >
+                          <div className="flex items-center gap-2 font-bold text-emerald-800">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>الإجابة النموذجية الصحيحة: {cleanOptionText(currentQuestion.correct_answer)}</span>
+                          </div>
+                          {currentQuestion.explanation && (
+                            <p className="font-medium text-slate-700 leading-relaxed pr-6">
+                              💡 الشرح: {currentQuestion.explanation}
+                            </p>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
                 </div>
               ) : (
@@ -2652,12 +2781,23 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
               }`}
             />
 
-            {/* Floating Text Annotation Box */}
+            {/* Floating Text Annotation Box (Movable Window) */}
             {textPromptPos && (
               <div
+                onPointerDown={() => setFocusedWidget('text')}
                 style={{ left: textPromptPos.x, top: textPromptPos.y }}
-                className="absolute z-30 bg-white border-2 border-amber-400 rounded-2xl p-2.5 shadow-2xl flex items-center gap-2"
+                className={`absolute ${
+                  focusedWidget === 'text' ? 'z-[36]' : 'z-[32]'
+                } bg-white border-2 border-amber-400 rounded-2xl p-2 shadow-2xl flex items-center gap-1.5`}
               >
+                <button
+                  type="button"
+                  onPointerDown={e => startWidgetDrag('text', e)}
+                  className="p-1.5 text-slate-400 hover:text-amber-600 rounded-lg hover:bg-slate-100 cursor-grab active:cursor-grabbing touch-none shrink-0"
+                  title="اسحب لتحريك مربع النص"
+                >
+                  <GripVertical className="w-4 h-4" />
+                </button>
                 <input
                   type="text"
                   autoFocus
@@ -2697,21 +2837,30 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
               />
             )}
 
-            {/* Interactive Geometry Ruler Widget */}
+            {/* Interactive Geometry Ruler Widget (Movable & Rotatable Window) */}
             {showRuler && (
               <div
+                onPointerDown={e => startWidgetDrag('ruler', e)}
                 style={{
                   left: rulerPos.x,
                   top: rulerPos.y,
                   transform: `rotate(${rulerPos.angle}deg)`
                 }}
-                className="absolute z-30 w-[440px] h-16 bg-amber-100/95 border-2 border-amber-500 rounded-xl shadow-xl flex flex-col justify-between px-3 py-1.5 select-none"
+                className={`absolute ${
+                  focusedWidget === 'ruler' ? 'z-[36]' : 'z-[32]'
+                } w-[440px] h-16 bg-amber-100/95 border-2 border-amber-500 rounded-xl shadow-2xl flex flex-col justify-between px-3 py-1.5 select-none cursor-grab active:cursor-grabbing touch-none`}
               >
                 <div className="flex items-center justify-between border-b border-amber-300 pb-1">
-                  <span className="text-[10px] font-black text-amber-900">
-                    مسطرة القياس الهندسية ({rulerPos.angle}°)
-                  </span>
                   <div className="flex items-center gap-1.5">
+                    <GripHorizontal className="w-3.5 h-3.5 text-amber-700" />
+                    <span className="text-[10px] font-black text-amber-900">
+                      مسطرة القياس الهندسية ({rulerPos.angle}°)
+                    </span>
+                  </div>
+                  <div
+                    onPointerDown={e => e.stopPropagation()}
+                    className="flex items-center gap-1.5"
+                  >
                     <button
                       type="button"
                       onClick={() => setRulerPos(p => ({ ...p, angle: (p.angle - 15) % 360 }))}
@@ -2753,18 +2902,30 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
               </div>
             )}
 
-            {/* Quick Floating Calculator Widget */}
+            {/* Quick Floating Calculator Widget (Movable Window) */}
             {showCalculator && (
-              <div className="absolute top-16 left-8 z-30 w-64 bg-slate-900 text-white border-2 border-slate-700 rounded-2xl p-4 shadow-2xl space-y-3">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <div
+                onPointerDown={() => setFocusedWidget('calc')}
+                style={{ left: calcPos.x, top: calcPos.y }}
+                className={`absolute ${
+                  focusedWidget === 'calc' ? 'z-[36]' : 'z-[32]'
+                } w-64 bg-slate-900 text-white border-2 border-slate-700 rounded-2xl p-3.5 shadow-2xl space-y-3`}
+              >
+                <div
+                  onPointerDown={e => startWidgetDrag('calc', e)}
+                  className="flex items-center justify-between border-b border-slate-800 pb-2 cursor-grab active:cursor-grabbing touch-none select-none"
+                  title="اسحب لتحريك الآلة الحاسبة"
+                >
                   <div className="flex items-center gap-1.5 text-xs font-black text-amber-400">
+                    <GripHorizontal className="w-3.5 h-3.5 text-slate-400" />
                     <CalculatorIcon className="w-4 h-4" />
                     <span>آلة حاسبة سريعة</span>
                   </div>
                   <button
                     type="button"
+                    onPointerDown={e => e.stopPropagation()}
                     onClick={() => setShowCalculator(false)}
-                    className="text-slate-400 hover:text-white text-xs cursor-pointer"
+                    className="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
                   >
                     ✕
                   </button>
@@ -3313,6 +3474,58 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         </div>
       )}
 
+      {/* Movable Floating Live Timer Window */}
+      {showFloatingTimer && (
+        <div
+          onPointerDown={() => setFocusedWidget('timer')}
+          style={{ left: floatingTimerPos.x, top: floatingTimerPos.y }}
+          className={`fixed ${
+            focusedWidget === 'timer' ? 'z-[45]' : 'z-[41]'
+          } bg-slate-900/95 backdrop-blur-md text-white border-2 border-slate-700 rounded-2xl px-3 py-2 shadow-2xl flex items-center gap-2.5 select-none`}
+        >
+          <div
+            onPointerDown={e => startWidgetDrag('timer', e)}
+            className="flex items-center gap-1.5 cursor-grab active:cursor-grabbing touch-none text-amber-400"
+            title="اسحب لتحريك نافذة المؤقت"
+          >
+            <GripVertical className="w-3.5 h-3.5 text-slate-400" />
+            <Clock className="w-4 h-4" />
+          </div>
+          <span className="font-mono font-black text-base text-slate-100 tabular-nums min-w-[54px] text-center">
+            {formatTimer(timerSeconds)}
+          </span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              onClick={() => setTimerRunning(prev => !prev)}
+              className="p-1.5 bg-amber-400 hover:bg-amber-300 text-slate-950 rounded-lg cursor-pointer transition"
+              title={timerRunning ? 'إيقاف المؤقت' : 'تشغيل المؤقت'}
+            >
+              {timerRunning ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setTimerRunning(false);
+                setTimerSeconds(0);
+              }}
+              className="p-1.5 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg cursor-pointer transition"
+              title="تصفير المؤقت"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowFloatingTimer(false)}
+              className="p-1 text-slate-400 hover:text-rose-400 cursor-pointer"
+              title="إغلاق النافذة"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* ===================================================================== */}
       {/* LIVE QUESTION EDIT MODAL (SAVES DIRECTLY TO CLOUD QUESTION BANK)      */}
       {/* ===================================================================== */}
@@ -3323,10 +3536,16 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         >
           <div
             onClick={e => e.stopPropagation()}
+            style={{ transform: `translate(${editModalOffset.x}px, ${editModalOffset.y}px)` }}
             className="w-full max-w-2xl bg-slate-900 text-white border border-slate-700 rounded-3xl shadow-2xl overflow-hidden my-auto"
           >
-            <div className="px-5 py-4 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between gap-3">
+            <div
+              onPointerDown={e => startWidgetDrag('editModal', e)}
+              className="px-5 py-4 bg-slate-800/90 border-b border-slate-700 flex items-center justify-between gap-3 cursor-grab active:cursor-grabbing touch-none select-none"
+              title="اسحب لتحريك نافذة تعديل السؤال"
+            >
               <div className="flex items-center gap-2.5">
+                <GripVertical className="w-4 h-4 text-slate-400 shrink-0" />
                 <div className="w-9 h-9 rounded-xl bg-amber-400/15 border border-amber-400/40 flex items-center justify-center text-amber-400">
                   <Edit3 className="w-4 h-4" />
                 </div>
@@ -3343,6 +3562,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
               <button
                 type="button"
                 disabled={isSavingQuestion}
+                onPointerDown={e => e.stopPropagation()}
                 onClick={() => setEditingQuestionModalOpen(false)}
                 className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-700 cursor-pointer transition"
               >
