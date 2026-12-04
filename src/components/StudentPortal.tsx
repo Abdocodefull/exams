@@ -451,7 +451,7 @@ export const StudentPortal: React.FC<StudentPortalProps> = ({
                   onClick={handleLandingStart}
                   className="w-full sm:w-auto flex-1 py-4 px-8 bg-amber-400 hover:bg-amber-300 text-slate-900 font-black text-xl rounded-2xl shadow-[0_10px_25px_rgba(251,191,36,0.45)] hover:shadow-[0_15px_30px_rgba(251,191,36,0.65)] transform hover:-translate-y-0.5 active:translate-y-0 transition duration-200 cursor-pointer font-['Cairo',sans-serif]"
                 >
-                  إبداء الأن
+                  ابدأ الآن
                 </button>
 
                 {/* Secondary Transparent Button: "لدي حساب بالفعل" */}

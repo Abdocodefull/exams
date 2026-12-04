@@ -109,6 +109,7 @@ interface DrawElement {
   tool: ToolType;
   color: string;
   size: number;
+  fontSize?: number;
   points: Point[];
   text?: string;
   refW?: number;
@@ -309,9 +310,19 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const [currentElement, setCurrentElement] = useState<DrawElement | null>(null);
   const [laserTrail, setLaserTrail] = useState<Point[]>([]);
 
-  // Text input floating box state
+  // Text input floating box & placed movable/resizable text state
   const [textPromptPos, setTextPromptPos] = useState<Point | null>(null);
   const [textPromptValue, setTextPromptValue] = useState<string>('');
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [liveTextDrag, setLiveTextDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [liveTextResize, setLiveTextResize] = useState<{
+    id: string;
+    fontSize: number;
+    x: number;
+    y: number;
+  } | null>(null);
+  const [canvasBoxSize, setCanvasBoxSize] = useState<{ w: number; h: number }>({ w: 1000, h: 620 });
 
   // Refs
   const boardContainerRef = useRef<HTMLDivElement>(null);
@@ -333,6 +344,31 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     startClientY: number;
     originX: number;
     originY: number;
+    scale: number;
+  } | null>(null);
+  const placedTextDragRef = useRef<{
+    id: string;
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    currentX: number;
+    currentY: number;
+    scale: number;
+  } | null>(null);
+  const placedTextResizeRef = useRef<{
+    id: string;
+    corner: 'nw' | 'ne' | 'sw' | 'se';
+    startClientX: number;
+    startClientY: number;
+    originX: number;
+    originY: number;
+    origW: number;
+    origH: number;
+    originFontPx: number;
+    currentX: number;
+    currentY: number;
+    currentFontPx: number;
     scale: number;
   } | null>(null);
 
@@ -703,6 +739,201 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
     window.addEventListener('pointermove', handleWindowMove);
     window.addEventListener('pointerup', handleWindowUp);
     window.addEventListener('pointercancel', handleWindowUp);
+  };
+
+  // Drag-and-move placed text annotations directly on the board after placement
+  const startPlacedTextDrag = (
+    el: DrawElement,
+    originX: number,
+    originY: number,
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+
+    if (activeTool === 'eraser') {
+      setDrawingsBySlide(prev => ({
+        ...prev,
+        [slideKey]: (prev[slideKey] || []).filter(item => item.id !== el.id)
+      }));
+      return;
+    }
+
+    if (activeTool !== 'pointer' && activeTool !== 'text') return;
+    setSelectedTextId(el.id);
+
+    const scale = Math.max(0.5, zoomLevel / 100);
+    placedTextDragRef.current = {
+      id: el.id,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX,
+      originY,
+      currentX: originX,
+      currentY: originY,
+      scale
+    };
+    setLiveTextDrag({ id: el.id, x: originX, y: originY });
+
+    const handleTextMove = (ev: PointerEvent) => {
+      const drag = placedTextDragRef.current;
+      if (!drag) return;
+
+      const stageEl = stageSurfaceRef.current;
+      const stageW = stageEl?.clientWidth || canvasBoxSize.w || 1000;
+      const stageH = stageEl?.clientHeight || canvasBoxSize.h || 620;
+
+      const dx = (ev.clientX - drag.startClientX) / drag.scale;
+      const dy = (ev.clientY - drag.startClientY) / drag.scale;
+
+      const nextX = Math.max(4, Math.min(Math.max(40, stageW - 60), drag.originX + dx));
+      const nextY = Math.max(4, Math.min(Math.max(30, stageH - 36), drag.originY + dy));
+
+      drag.currentX = nextX;
+      drag.currentY = nextY;
+      setLiveTextDrag({ id: drag.id, x: nextX, y: nextY });
+    };
+
+    const handleTextUp = () => {
+      const drag = placedTextDragRef.current;
+      placedTextDragRef.current = null;
+      setLiveTextDrag(null);
+
+      if (drag && Math.hypot(drag.currentX - drag.originX, drag.currentY - drag.originY) > 1) {
+        const canvas = canvasRef.current;
+        const stageEl = stageSurfaceRef.current;
+        const refW = canvas?.width || stageEl?.clientWidth || canvasBoxSize.w || 1000;
+        const refH = canvas?.height || stageEl?.clientHeight || canvasBoxSize.h || 620;
+        setDrawingsBySlide(prev => ({
+          ...prev,
+          [slideKey]: (prev[slideKey] || []).map(item =>
+            item.id === drag.id
+              ? { ...item, points: [{ x: drag.currentX, y: drag.currentY }], refW, refH }
+              : item
+          )
+        }));
+      }
+
+      window.removeEventListener('pointermove', handleTextMove);
+      window.removeEventListener('pointerup', handleTextUp);
+      window.removeEventListener('pointercancel', handleTextUp);
+    };
+
+    window.addEventListener('pointermove', handleTextMove);
+    window.addEventListener('pointerup', handleTextUp);
+    window.addEventListener('pointercancel', handleTextUp);
+  };
+
+  // Corner-drag resizing for placed text boxes (like dragging corners of an image)
+  const startPlacedTextResize = (
+    el: DrawElement,
+    corner: 'nw' | 'ne' | 'sw' | 'se',
+    originX: number,
+    originY: number,
+    originFontPx: number,
+    e: React.PointerEvent
+  ) => {
+    e.stopPropagation();
+    e.preventDefault();
+    setSelectedTextId(el.id);
+
+    const boxEl = (e.currentTarget as HTMLElement).parentElement;
+    const origW = Math.max(32, boxEl?.offsetWidth || 100);
+    const origH = Math.max(24, boxEl?.offsetHeight || 36);
+    const scale = Math.max(0.5, zoomLevel / 100);
+
+    placedTextResizeRef.current = {
+      id: el.id,
+      corner,
+      startClientX: e.clientX,
+      startClientY: e.clientY,
+      originX,
+      originY,
+      origW,
+      origH,
+      originFontPx,
+      currentX: originX,
+      currentY: originY,
+      currentFontPx: originFontPx,
+      scale
+    };
+    setLiveTextResize({ id: el.id, fontSize: originFontPx, x: originX, y: originY });
+
+    const handleResizeMove = (ev: PointerEvent) => {
+      const r = placedTextResizeRef.current;
+      if (!r) return;
+
+      const stageEl = stageSurfaceRef.current;
+      const stageW = stageEl?.clientWidth || canvasBoxSize.w || 1000;
+      const stageH = stageEl?.clientHeight || canvasBoxSize.h || 620;
+
+      const dx = (ev.clientX - r.startClientX) / r.scale;
+      const dy = (ev.clientY - r.startClientY) / r.scale;
+
+      // Positive outward delta grows the text box regardless of which corner is grabbed
+      const dxOut = r.corner === 'ne' || r.corner === 'se' ? dx : -dx;
+      const dyOut = r.corner === 'sw' || r.corner === 'se' ? dy : -dy;
+
+      const factorW = (r.origW + dxOut) / Math.max(28, r.origW);
+      const factorH = (r.origH + dyOut) / Math.max(22, r.origH);
+      const scaleFactor =
+        Math.abs(factorW - 1) >= Math.abs(factorH - 1) ? factorW : factorH;
+
+      const nextFontPx = Math.round(Math.max(12, Math.min(130, r.originFontPx * scaleFactor)));
+      const appliedRatio = nextFontPx / Math.max(12, r.originFontPx);
+
+      const rawNextX =
+        r.corner === 'nw' || r.corner === 'sw'
+          ? r.originX - r.origW * (appliedRatio - 1)
+          : r.originX;
+      const rawNextY =
+        r.corner === 'nw' || r.corner === 'ne'
+          ? r.originY - r.origH * (appliedRatio - 1)
+          : r.originY;
+
+      const nextX = Math.max(4, Math.min(Math.max(40, stageW - 48), rawNextX));
+      const nextY = Math.max(4, Math.min(Math.max(24, stageH - 28), rawNextY));
+
+      r.currentX = nextX;
+      r.currentY = nextY;
+      r.currentFontPx = nextFontPx;
+      setLiveTextResize({ id: r.id, fontSize: nextFontPx, x: nextX, y: nextY });
+    };
+
+    const handleResizeUp = () => {
+      const r = placedTextResizeRef.current;
+      placedTextResizeRef.current = null;
+      setLiveTextResize(null);
+
+      if (r && (r.currentFontPx !== r.originFontPx || r.currentX !== r.originX || r.currentY !== r.originY)) {
+        const canvas = canvasRef.current;
+        const stageEl = stageSurfaceRef.current;
+        const refW = canvas?.width || stageEl?.clientWidth || canvasBoxSize.w || 1000;
+        const refH = canvas?.height || stageEl?.clientHeight || canvasBoxSize.h || 620;
+        setDrawingsBySlide(prev => ({
+          ...prev,
+          [slideKey]: (prev[slideKey] || []).map(item =>
+            item.id === r.id
+              ? {
+                  ...item,
+                  fontSize: r.currentFontPx,
+                  points: [{ x: r.currentX, y: r.currentY }],
+                  refW,
+                  refH
+                }
+              : item
+          )
+        }));
+      }
+
+      window.removeEventListener('pointermove', handleResizeMove);
+      window.removeEventListener('pointerup', handleResizeUp);
+      window.removeEventListener('pointercancel', handleResizeUp);
+    };
+
+    window.addEventListener('pointermove', handleResizeMove);
+    window.addEventListener('pointerup', handleResizeUp);
+    window.addEventListener('pointercancel', handleResizeUp);
   };
 
   // Fullscreen edge proximity reveal/auto-hide tracking
@@ -1171,10 +1402,6 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         ctx.beginPath();
         ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
         ctx.stroke();
-      } else if (el.tool === 'text' && el.text) {
-        ctx.font = `600 ${Math.max(15, el.size * 4)}px "IBM Plex Sans Arabic", "Tajawal", sans-serif`;
-        ctx.textAlign = 'right';
-        ctx.fillText(el.text, pts[0].x, pts[0].y);
       }
 
       ctx.restore();
@@ -1215,10 +1442,13 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       if (!canvas || !parent) return;
       const w = parent.clientWidth;
       const h = parent.clientHeight;
-      if (w > 0 && h > 0 && (canvas.width !== w || canvas.height !== h)) {
-        canvas.width = w;
-        canvas.height = h;
-        renderCanvas();
+      if (w > 0 && h > 0) {
+        setCanvasBoxSize(prev => (prev.w === w && prev.h === h ? prev : { w, h }));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
+          renderCanvas();
+        }
       }
     };
     updateSize();
@@ -1231,18 +1461,40 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
       observer.disconnect();
       window.removeEventListener('resize', updateSize);
     };
-  }, [renderCanvas, currentIndex, pptxSlideIndex, boardMode, isScratchpadMode, passageSplitRatio, isFullscreen]);
+  }, [renderCanvas, loadingBoard, currentIndex, pptxSlideIndex, boardMode, isScratchpadMode, passageSplitRatio, isFullscreen]);
 
   useEffect(() => {
     renderCanvas();
   }, [renderCanvas]);
 
+  const syncCanvasBoxToStage = () => {
+    const canvas = canvasRef.current;
+    const parent = canvas?.parentElement;
+    if (!canvas || !parent) return { w: canvasBoxSize.w || 1000, h: canvasBoxSize.h || 620 };
+    const w = parent.clientWidth;
+    const h = parent.clientHeight;
+    if (w > 0 && h > 0) {
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      if (canvasBoxSize.w !== w || canvasBoxSize.h !== h) {
+        setCanvasBoxSize({ w, h });
+      }
+      return { w, h };
+    }
+    return { w: canvas.width || 1000, h: canvas.height || 620 };
+  };
+
   const getRelativePoint = (e: React.PointerEvent<HTMLCanvasElement>): Point => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
+    const stageEl = canvas.parentElement;
+    const w = stageEl?.clientWidth || canvas.width || 1;
+    const h = stageEl?.clientHeight || canvas.height || 1;
     const rect = canvas.getBoundingClientRect();
-    const scaleX = rect.width > 0 ? canvas.width / rect.width : 1;
-    const scaleY = rect.height > 0 ? canvas.height / rect.height : 1;
+    const scaleX = rect.width > 0 ? w / rect.width : 1;
+    const scaleY = rect.height > 0 ? h / rect.height : 1;
     return {
       x: (e.clientX - rect.left) * scaleX,
       y: (e.clientY - rect.top) * scaleY
@@ -1250,11 +1502,21 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    setSelectedTextId(null);
     if (activeTool === 'pointer') return;
+    const { w: stageW, h: stageH } = syncCanvasBoxToStage();
     const pt = getRelativePoint(e);
 
     if (activeTool === 'text') {
-      setTextPromptPos(pt);
+      const promptEstW = Math.min(310, Math.max(200, stageW - 16));
+      const promptEstH = 56;
+      const maxX = Math.max(8, stageW - promptEstW);
+      const maxY = Math.max(8, stageH - promptEstH);
+      setEditingTextId(null);
+      setTextPromptPos({
+        x: Math.max(8, Math.min(maxX, pt.x)),
+        y: Math.max(8, Math.min(maxY, pt.y - 22))
+      });
       setTextPromptValue('');
       return;
     }
@@ -1352,23 +1614,53 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
   const handleConfirmTextAnnotation = () => {
     if (!textPromptPos || !textPromptValue.trim()) {
       setTextPromptPos(null);
+      setEditingTextId(null);
       return;
     }
     const canvas = canvasRef.current;
-    const newEl: DrawElement = {
-      id: `txt_${Date.now()}`,
-      tool: 'text',
-      color: strokeColor,
-      size: strokeSize,
-      points: [textPromptPos],
-      text: textPromptValue.trim(),
-      refW: canvas?.width || undefined,
-      refH: canvas?.height || undefined
-    };
-    setDrawingsBySlide(prev => ({
-      ...prev,
-      [slideKey]: [...(prev[slideKey] || []), newEl]
-    }));
+    const cleanText = textPromptValue.trim();
+
+    if (editingTextId) {
+      setDrawingsBySlide(prev => ({
+        ...prev,
+        [slideKey]: (prev[slideKey] || []).map(el =>
+          el.id === editingTextId
+            ? {
+                ...el,
+                text: cleanText,
+                color: strokeColor,
+                size: strokeSize,
+                fontSize: el.fontSize ?? Math.max(16, el.size * 4),
+                points: [textPromptPos],
+                refW: canvas?.width || el.refW,
+                refH: canvas?.height || el.refH
+              }
+            : el
+        )
+      }));
+      setSelectedTextId(editingTextId);
+    } else {
+      const newId = `txt_${Date.now()}`;
+      const newEl: DrawElement = {
+        id: newId,
+        tool: 'text',
+        color: strokeColor,
+        size: strokeSize,
+        fontSize: Math.max(16, strokeSize * 4.5),
+        points: [textPromptPos],
+        text: cleanText,
+        refW: canvas?.width || undefined,
+        refH: canvas?.height || undefined
+      };
+      setDrawingsBySlide(prev => ({
+        ...prev,
+        [slideKey]: [...(prev[slideKey] || []), newEl]
+      }));
+      setRedoBySlide(prev => ({ ...prev, [slideKey]: [] }));
+      setSelectedTextId(newId);
+    }
+
+    setEditingTextId(null);
     setTextPromptPos(null);
     setTextPromptValue('');
   };
@@ -2230,6 +2522,9 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
         ) : (
           <div
             ref={stageSurfaceRef}
+            onPointerDown={() => {
+              if (selectedTextId) setSelectedTextId(null);
+            }}
             style={{
               ...(boardMode === 'powerpoint' && !isScratchpadMode
                 ? { backgroundColor: 'transparent' }
@@ -2781,6 +3076,158 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
               }`}
             />
 
+            {/* Placed Text Boxes Layer (Draggable & Corner-Resizable Like Images) */}
+            <div className="absolute inset-0 z-[24] pointer-events-none overflow-hidden">
+              {currentElements
+                .filter(el => el.tool === 'text' && el.text && el.points?.[0] && el.id !== editingTextId)
+                .map(el => {
+                  const sx = el.refW && el.refW > 0 ? canvasBoxSize.w / el.refW : 1;
+                  const sy = el.refH && el.refH > 0 ? canvasBoxSize.h / el.refH : 1;
+                  const isBeingDragged = liveTextDrag?.id === el.id;
+                  const isBeingResized = liveTextResize?.id === el.id;
+                  const isSelected = selectedTextId === el.id;
+                  const px = isBeingDragged
+                    ? liveTextDrag.x
+                    : isBeingResized
+                    ? liveTextResize.x
+                    : el.points[0].x * sx;
+                  const py = isBeingDragged
+                    ? liveTextDrag.y
+                    : isBeingResized
+                    ? liveTextResize.y
+                    : el.points[0].y * sy;
+                  const canMove = activeTool === 'pointer' || activeTool === 'text';
+                  const isEraser = activeTool === 'eraser';
+                  const baseFont = el.fontSize ?? Math.max(16, el.size * 4.5);
+                  const fontPx = isBeingResized
+                    ? liveTextResize.fontSize
+                    : Math.round(Math.max(12, Math.min(130, baseFont * sy)));
+
+                  return (
+                    <div
+                      key={el.id}
+                      onPointerDown={e => startPlacedTextDrag(el, px, py, e)}
+                      onDoubleClick={e => {
+                        if (!canMove) return;
+                        e.stopPropagation();
+                        setEditingTextId(el.id);
+                        setTextPromptPos({ x: px, y: py });
+                        setTextPromptValue(el.text || '');
+                      }}
+                      style={{
+                        left: px,
+                        top: py,
+                        color: el.color,
+                        fontSize: `${fontPx}px`,
+                        maxWidth: 'calc(100% - 24px)'
+                      }}
+                      dir="auto"
+                      title={
+                        isEraser
+                          ? 'انقر لمسح النص'
+                          : canMove
+                          ? 'اسحب للتحريك، أو اسحب من الزوايا لتكبير وتصغير النص، أو انقر مرتين للتعديل'
+                          : undefined
+                      }
+                      className={`group absolute select-none rounded-xl px-2.5 py-1 font-semibold leading-snug whitespace-pre-wrap transition-shadow ${
+                        canMove
+                          ? `pointer-events-auto cursor-grab active:cursor-grabbing touch-none border border-dashed ${
+                              isBeingDragged || isBeingResized
+                                ? 'border-amber-500 bg-white/85 shadow-xl ring-2 ring-amber-400/40 z-30'
+                                : isSelected
+                                ? 'border-amber-400 bg-white/60 shadow-md z-20'
+                                : 'border-transparent hover:border-amber-400/90 hover:bg-white/75 hover:shadow-md'
+                            }`
+                          : isEraser
+                          ? 'pointer-events-auto cursor-cell border border-transparent hover:border-rose-400 hover:bg-rose-500/15'
+                          : 'pointer-events-none'
+                      }`}
+                    >
+                      {/* 4 Corner Resize Handles (Just like resizing an image!) */}
+                      {canMove && !isBeingDragged && (
+                        <>
+                          <div
+                            onPointerDown={e => startPlacedTextResize(el, 'nw', px, py, fontPx, e)}
+                            title="اسحب لتكبير أو تصغير النص"
+                            className={`absolute -top-1.5 -left-1.5 w-3.5 h-3.5 rounded-full bg-white border-2 border-amber-500 shadow-md cursor-nwse-resize z-30 transition-opacity ${
+                              isSelected || isBeingResized ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          />
+                          <div
+                            onPointerDown={e => startPlacedTextResize(el, 'ne', px, py, fontPx, e)}
+                            title="اسحب لتكبير أو تصغير النص"
+                            className={`absolute -top-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-white border-2 border-amber-500 shadow-md cursor-nesw-resize z-30 transition-opacity ${
+                              isSelected || isBeingResized ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          />
+                          <div
+                            onPointerDown={e => startPlacedTextResize(el, 'sw', px, py, fontPx, e)}
+                            title="اسحب لتكبير أو تصغير النص"
+                            className={`absolute -bottom-1.5 -left-1.5 w-3.5 h-3.5 rounded-full bg-white border-2 border-amber-500 shadow-md cursor-nesw-resize z-30 transition-opacity ${
+                              isSelected || isBeingResized ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          />
+                          <div
+                            onPointerDown={e => startPlacedTextResize(el, 'se', px, py, fontPx, e)}
+                            title="اسحب لتكبير أو تصغير النص"
+                            className={`absolute -bottom-1.5 -right-1.5 w-3.5 h-3.5 rounded-full bg-white border-2 border-amber-500 shadow-md cursor-nwse-resize z-30 transition-opacity ${
+                              isSelected || isBeingResized ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          />
+                        </>
+                      )}
+
+                      {/* Live Resize Font Size Indicator */}
+                      {isBeingResized && (
+                        <div className="absolute -top-7 left-1/2 -translate-x-1/2 bg-amber-500 text-slate-950 text-[10px] font-black px-2 py-0.5 rounded-md shadow-md pointer-events-none whitespace-nowrap">
+                          {fontPx}px
+                        </div>
+                      )}
+
+                      {canMove && !isBeingDragged && !isBeingResized && (
+                        <div
+                          onPointerDown={e => e.stopPropagation()}
+                          className={`absolute -top-7 right-0 flex items-center gap-1 bg-slate-900/95 text-white border border-slate-700 rounded-lg px-1.5 py-0.5 shadow-lg transition-opacity z-30 ${
+                            isSelected ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          <span className="text-[10px] text-amber-300 font-bold flex items-center gap-0.5 px-0.5">
+                            <GripVertical className="w-3 h-3" />
+                            <span>{fontPx}px</span>
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingTextId(el.id);
+                              setTextPromptPos({ x: px, y: py });
+                              setTextPromptValue(el.text || '');
+                            }}
+                            className="p-0.5 text-slate-300 hover:text-amber-300 cursor-pointer"
+                            title="تعديل النص"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDrawingsBySlide(prev => ({
+                                ...prev,
+                                [slideKey]: (prev[slideKey] || []).filter(item => item.id !== el.id)
+                              }))
+                            }
+                            className="p-0.5 text-slate-300 hover:text-rose-400 cursor-pointer"
+                            title="حذف النص"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                      <span>{el.text}</span>
+                    </div>
+                  );
+                })}
+            </div>
+
             {/* Floating Text Annotation Box (Movable Window) */}
             {textPromptPos && (
               <div
@@ -2805,7 +3252,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                   onChange={e => setTextPromptValue(e.target.value)}
                   onKeyDown={e => {
                     if (e.key === 'Enter') handleConfirmTextAnnotation();
-                    if (e.key === 'Escape') setTextPromptPos(null);
+                    if (e.key === 'Escape') {
+                      setTextPromptPos(null);
+                      setEditingTextId(null);
+                    }
                   }}
                   placeholder="اكتب النص أو القانون هنا..."
                   className="px-3 py-1.5 text-sm font-bold text-slate-900 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:border-blue-500 min-w-[200px]"
@@ -2819,7 +3269,10 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setTextPromptPos(null)}
+                  onClick={() => {
+                    setTextPromptPos(null);
+                    setEditingTextId(null);
+                  }}
                   className="p-2 bg-slate-100 text-slate-600 rounded-xl hover:bg-slate-200 cursor-pointer"
                 >
                   <X className="w-4 h-4" />
