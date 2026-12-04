@@ -2252,7 +2252,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
 
             {/* Slide Top Branding (Quiz/Scratchpad only; PowerPoint keeps its own authentic slide design!) */}
             {(boardMode !== 'powerpoint' || isScratchpadMode) && (
-              <div className="relative z-10 px-6 sm:px-10 pt-3.5 pb-1.5 flex items-center justify-between">
+              <div className="relative z-10 px-6 sm:px-10 pt-3.5 pb-1.5 flex items-start justify-between gap-2 flex-wrap">
                 <div className="flex items-center gap-2">
                   <QudratLogoEmblem size={36} />
                   <span
@@ -2265,7 +2265,7 @@ export const OpenBoardStudio: React.FC<OpenBoardStudioProps> = ({
                 </div>
 
                 {/* Layout controls */}
-                <div className="flex items-center gap-2">
+                <div className="flex items-center gap-2 flex-wrap mt-6 sm:mt-8">
                   {boardMode === 'quiz' && hasPassage && !isScratchpadMode && (
                     <div className="flex items-center gap-1.5 bg-black/5 backdrop-blur-xs px-3 py-1 rounded-xl border border-black/10 text-xs font-bold">
                       <Columns className="w-3.5 h-3.5 text-amber-600" />
